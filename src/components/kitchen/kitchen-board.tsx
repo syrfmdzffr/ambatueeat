@@ -18,6 +18,7 @@ import { OrderTicket } from "./order-ticket";
 import { createAudioChime, useSoundPref, type Chime } from "./sound";
 import { useKitchenActions } from "./use-kitchen-actions";
 import { useKitchenOrders } from "./use-kitchen-orders";
+import { useKitchenStats } from "./use-kitchen-stats";
 import { useNewOrderChime } from "./use-new-order-chime";
 import { useNow } from "./use-now";
 
@@ -61,6 +62,7 @@ export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000,
     },
   });
   const actions = useKitchenActions(refresh);
+  const stats = useKitchenStats();
   const current = useNow(now, tickMs);
 
   const columns = data && current ? kitchenColumns(data.orders, filter, current) : null;
@@ -81,6 +83,7 @@ export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000,
         }}
         soundBlocked={sound.blocked}
         onUnblockSound={sound.unblock}
+        avgPrepTodaySec={stats?.avgPrepSecToday ?? null}
       />
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}

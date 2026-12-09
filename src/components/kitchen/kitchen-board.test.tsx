@@ -1,7 +1,9 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserStore } from "@/data/browser-store";
+import { formatMinSec, kitchenStats } from "@/domain/insights";
 import { tableLabel } from "@/i18n/dict";
+import { KitchenHeader } from "./kitchen-header";
 import { KITCHEN_NOW, placePaidOrder, renderKitchen } from "@/test/render-kitchen";
 
 beforeEach(() => {
@@ -247,5 +249,45 @@ describe("KitchenBoard", () => {
         button.closest(".\\[\\&_button\\:focus-visible\\]\\:outline-brand") !== null;
       expect(ring, button.textContent ?? "").toBe(true);
     }
+  });
+  it("header shows average prep today", async () => {
+    const { store } = await renderKitchen();
+    const stats = kitchenStats(await store.listOrders(), KITCHEN_NOW);
+    expect(stats.avgPrepSecToday).not.toBeNull();
+    const header = screen.getByRole("banner");
+    const expected = `Avg prep today ${formatMinSec(stats.avgPrepSecToday!)}`;
+    expect(await within(header).findByText(expected)).toBeInTheDocument();
+    expect(expected).toMatch(/Avg prep today \d+m \d{1,2}s/);
+  });
+
+  it("updates when an order becomes ready", async () => {
+    const { clock } = await renderKitchen();
+    const header = screen.getByRole("banner");
+    const before = (await within(header).findByText(/Avg prep today \d+m \d{1,2}s/)).textContent;
+    fireEvent.click(within(ticket("Table 3")).getByRole("button", { name: "Start cooking" }));
+    await waitFor(() => expect(articleNames(region("Cooking"))).toContain("Table 3"));
+    clock.now = new Date(KITCHEN_NOW.getTime() + 4 * 60_000);
+    fireEvent.click(within(ticket("Table 3")).getByRole("button", { name: "Mark ready" }));
+    await waitFor(() => expect(articleNames(region("Ready to serve"))).toContain("Table 3"));
+    await waitFor(() =>
+      expect(within(header).getByText(/Avg prep today \d+m \d{1,2}s/).textContent).not.toBe(before),
+    );
+  });
+
+  it("shows a dash with no ready orders today", () => {
+    render(
+      <KitchenHeader
+        lang="en"
+        active={0}
+        filter="today"
+        onFilter={() => {}}
+        soundOn={false}
+        onToggleSound={() => {}}
+        soundBlocked={false}
+        onUnblockSound={() => {}}
+        avgPrepTodaySec={null}
+      />,
+    );
+    expect(screen.getByText("Avg prep today —")).toBeInTheDocument();
   });
 });

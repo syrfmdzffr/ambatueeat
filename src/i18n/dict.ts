@@ -136,6 +136,8 @@ export const en = {
   // ---- Kitchen (plan 3) ----
   kitchenTitle: "Kitchen",
   kitchenActive: "{n} active",
+  avgPrepToday: "Avg prep today {t}",
+  avgPrepNone: "—",
   kitchenFilter: "Show orders",
   filterToday: "Today",
   filterAll: "All",
@@ -599,6 +601,8 @@ export const bm: Record<DictKey, string> = {
 
   kitchenTitle: "Dapur",
   kitchenActive: "{n} aktif",
+  avgPrepToday: "Purata masa sedia hari ini {t}",
+  avgPrepNone: "—",
   kitchenFilter: "Tunjuk pesanan",
   filterToday: "Hari ini",
   filterAll: "Semua",

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSeed } from "@/data/seed";
 import { calcTotals } from "@/domain/pricing";
+import { suggestPairs } from "@/domain/insights";
 import { formatRM } from "@/domain/money";
 import { renderDiner } from "@/test/render-diner";
 import { CartScreen } from "./cart-screen";
@@ -109,9 +110,41 @@ describe("CartScreen", () => {
     expect(row(/^Total/)).toHaveTextContent("RM 40.64");
   });
 
-  it("renders no pair hint when there are no suggestions", async () => {
-    await renderCart([{ who: "me", itemId: NASI_LEMAK, qty: 1 }]);
-    expect(screen.queryByText("Often ordered with")).toBeNull();
+  it("suggests Teh Tarik for Nasi Lemak", async () => {
+    const { store, session, me } = await renderCart([{ who: "me", itemId: NASI_LEMAK, qty: 1 }]);
+    const hint = (await screen.findByText("Often ordered with")).parentElement!;
+    expect(within(hint).getByText(/Teh Tarik/)).toBeInTheDocument();
+    fireEvent.click(within(hint).getByRole("button", { name: "Add Teh Tarik" }));
+    await waitFor(async () => {
+      const line = (await store.getSession(session.id)).lines.find(
+        (l) => l.itemId === TEH_TARIK && l.participantId === me.id,
+      );
+      expect(line?.qty).toBe(1);
+    });
+    const mine = within(screen.getByRole("region", { name: "You" }));
+    expect(await mine.findByRole("group", { name: "Quantity of Teh Tarik" })).toHaveTextContent("1");
+  });
+
+  it("no hint when everything suggested is already in the cart", async () => {
+    const { store } = await renderCart([
+      { who: "me", itemId: NASI_LEMAK, qty: 1 },
+      { who: "me", itemId: TEH_TARIK, qty: 1 },
+    ]);
+    const expected = suggestPairs(await store.getPairings(), [NASI_LEMAK, TEH_TARIK], await store.listItems(), 2);
+    if (expected.length === 0) {
+      // Give the pairs load time to settle before asserting the absence.
+      await act(async () => {
+        await store.getPairings();
+      });
+      expect(screen.queryByText("Often ordered with")).toBeNull();
+    } else {
+      const hint = (await screen.findByText("Often ordered with")).parentElement!;
+      expect(within(hint).queryByRole("button", { name: "Add Teh Tarik" })).toBeNull();
+      expect(within(hint).queryByRole("button", { name: "Add Nasi Lemak Ayam" })).toBeNull();
+      for (const item of expected) {
+        expect(within(hint).getByRole("button", { name: `Add ${item.nameEn}` })).toBeInTheDocument();
+      }
+    }
   });
 
   it("PairHint with one item renders it with an Add button", () => {

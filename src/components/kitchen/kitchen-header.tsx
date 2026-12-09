@@ -1,7 +1,8 @@
 "use client";
-// The board's black header: title and active count, the Today/All filter, sound and language.
+// The board's black header: title, active count and average prep today, the Today/All filter, sound and language.
 import { LangToggle } from "@/components/ui/lang-toggle";
 import { cx } from "@/components/ui/cx";
+import { formatMinSec } from "@/domain/insights";
 import type { KitchenFilter } from "@/domain/kitchen";
 import { t, tf, type DictKey, type Lang } from "@/i18n/dict";
 
@@ -15,6 +16,8 @@ export interface KitchenHeaderProps {
   /** The browser refused to play: the sound button asks for a tap instead. */
   soundBlocked: boolean;
   onUnblockSound(): void;
+  /** Mean paid→ready over orders ready today (Malaysia day); null when none or not loaded yet. */
+  avgPrepTodaySec: number | null;
 }
 
 const filters: { value: KitchenFilter; label: DictKey }[] = [
@@ -39,10 +42,11 @@ export function KitchenHeader({
   onToggleSound,
   soundBlocked,
   onUnblockSound,
+  avgPrepTodaySec,
 }: KitchenHeaderProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 bg-ink px-4 py-3 text-white sm:px-6">
-      <div className="flex items-center gap-3.5">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
         <span
           aria-hidden
           className="flex size-8 items-center justify-center rounded-[9px] bg-brand font-extrabold text-ink"
@@ -51,6 +55,14 @@ export function KitchenHeader({
         </span>
         <h1 className="text-2xl font-extrabold">{t("kitchenTitle", lang)}</h1>
         <span className="text-sm text-neutral-300">{tf("kitchenActive", lang, { n: active })}</span>
+        <span aria-hidden className="text-sm text-neutral-300">
+          ·
+        </span>
+        <span className="text-sm text-neutral-300">
+          {tf("avgPrepToday", lang, {
+            t: avgPrepTodaySec === null ? t("avgPrepNone", lang) : formatMinSec(avgPrepTodaySec),
+          })}
+        </span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={t("kitchenFilter", lang)} className="flex gap-2">

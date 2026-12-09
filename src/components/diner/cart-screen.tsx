@@ -51,7 +51,7 @@ export function CartScreen() {
     lines.map((l) => ({ qty: l.qty, unitPriceSen: itemsById.get(l.itemId)!.priceSen })),
     promo?.percent ?? null,
   );
-  const suggestions = usePairSuggestions(lines.map((l) => l.itemId));
+  const suggestions = usePairSuggestions(lines.map((l) => l.itemId), items);
   const billHref = `/t/${tableToken}/bill`;
 
   async function placeOrder() {
