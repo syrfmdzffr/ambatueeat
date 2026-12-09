@@ -22,10 +22,12 @@ export interface SidebarProps {
   /** Accessible name of the nav landmark. */
   label?: string;
   className?: string;
+  /** Called when an item link is clicked (the nav drawer closes on it). */
+  onNavigate?(): void;
 }
 
 /** Admin side navigation: small uppercase group titles, 44px items, active item on yellow. */
-export function Sidebar({ groups, activeHref, header, label = "Admin", className }: SidebarProps) {
+export function Sidebar({ groups, activeHref, header, label = "Admin", className, onNavigate }: SidebarProps) {
   return (
     <aside className={cx("flex w-60 shrink-0 flex-col gap-4 border-r border-line bg-bg p-3", className)}>
       {header}
@@ -43,6 +45,7 @@ export function Sidebar({ groups, activeHref, header, label = "Admin", className
                     <Link
                       href={href}
                       aria-current={active ? "page" : undefined}
+                      onClick={onNavigate}
                       className={cx(
                         "flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm",
                         focusRing,
