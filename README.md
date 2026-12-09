@@ -149,6 +149,7 @@ All are optional for demo mode. See `.env.example` for the full comments.
 | `ANTHROPIC_API_KEY` | "Ask AI" menu fallback | empty (off) | Real mode only. The key stays on the server. |
 | `AI_DAILY_CAP` | "Ask AI" | `300` | Most calls per Malaysia day across all instances, 1 to 2000. |
 | `SESSION_SECRET` | Staff sign-in in real mode | empty (sign-in off) | At least 32 characters. While unset, login answers 503 and staff routes answer 401. |
+| `DEMO_FRAME_ANCESTORS` | Embedding the demo | the author's portfolio origins | Demo builds only. https origins allowed to frame the demo, or `none`. |
 | `SEED_STAFF_PASSWORD` | `npm run seed` | `ambatueeat-dev` | Password for every seeded staff member. Set it for anything but a local database. |
 
 ## Notes
@@ -164,6 +165,8 @@ All are optional for demo mode. See `.env.example` for the full comments.
 2. Framework: Next.js (auto-detected). No `vercel.json` is needed; the build command is `npm run build`.
 3. Under Environment Variables, add `NEXT_PUBLIC_DEMO_MODE` with the value `true`, and leave `DATABASE_URL` unset. This keeps the public site in demo mode even if a database is added later.
 4. Node version: `engines` in `package.json` allows Node 22 or newer, so any Node version Vercel offers from 22 up works. Pick it in the project settings if the default is older.
+
+A demo build may be embedded in an iframe by the origins in `DEMO_FRAME_ANCESTORS` (default: the author's portfolio). Real mode can never be framed by another site.
 
 The demo needs no database. Every visitor gets a private sandbox in their own browser. `/` redirects to `/demo`, so either address works as the portfolio link.
 
