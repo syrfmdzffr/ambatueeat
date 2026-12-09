@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MIN_SESSION_SECRET,
+  clientBaseUrl,
   clientPaymentKind,
   isDemoMode,
   paymentProvider,
@@ -115,5 +116,20 @@ describe("sessionSecretFromEnv", () => {
     expect(sessionSecretFromEnv({ SESSION_SECRET: ` ${"x".repeat(31)} ` })).toBeNull();
     expect(sessionSecretFromEnv({ SESSION_SECRET: "x".repeat(MIN_SESSION_SECRET) })).toBe("x".repeat(32));
     expect(sessionSecretFromEnv({ SESSION_SECRET: ` ${"y".repeat(40)}\n` })).toBe("y".repeat(40));
+  });
+});
+
+describe("clientBaseUrl", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("clientBaseUrl reads the build-time flag", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_BASE_URL", "https://eat.example.my");
+    expect(clientBaseUrl()).toBe("https://eat.example.my");
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_BASE_URL", "");
+    expect(clientBaseUrl()).toBeUndefined();
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_BASE_URL", undefined);
+    expect(clientBaseUrl()).toBeUndefined();
   });
 });

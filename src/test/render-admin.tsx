@@ -19,13 +19,25 @@ export interface RenderAdminOptions {
   now?: () => Date;
   /** Render inside <AdminShell>. */
   withShell?: boolean;
+  /** The staff context's mode. Defaults to true (demo); false shows real-mode-only UI such as Set password. */
+  demo?: boolean;
 }
 
-function DemoStaff({ initial, refresh, children }: { initial: Role; refresh: () => Promise<void>; children: ReactNode }) {
+function DemoStaff({
+  initial,
+  demo,
+  refresh,
+  children,
+}: {
+  initial: Role;
+  demo: boolean;
+  refresh: () => Promise<void>;
+  children: ReactNode;
+}) {
   const [role, setRole] = useState<Role>(initial);
   const value = useMemo<StaffContextValue>(
     () => ({
-      demo: true,
+      demo,
       status: "signedIn",
       staff: DEMO_STAFF[role],
       can: (p) => can(role, p),
@@ -34,7 +46,7 @@ function DemoStaff({ initial, refresh, children }: { initial: Role; refresh: () 
       refresh,
       setDemoRole: setRole,
     }),
-    [role, refresh],
+    [role, demo, refresh],
   );
   return <StaffContextProvider value={value}>{children}</StaffContextProvider>;
 }
@@ -44,7 +56,7 @@ export function renderAdmin(ui: ReactElement, opts: RenderAdminOptions = {}) {
   /** StaffContextValue.refresh: what pages call after an UNAUTHENTICATED error. */
   const staffRefresh = vi.fn(async () => {});
   const wrap = (node: ReactNode) => (
-    <DemoStaff initial={opts.role ?? "Owner"} refresh={staffRefresh}>
+    <DemoStaff initial={opts.role ?? "Owner"} demo={opts.demo ?? true} refresh={staffRefresh}>
       {opts.withShell ? <AdminShell>{node}</AdminShell> : node}
     </DemoStaff>
   );

@@ -77,7 +77,8 @@ describe("ItemForm", () => {
     const { store } = renderAdmin(<ItemForm itemId="item-teh-tarik" />, { withShell: true });
     await waitFor(() => expect(field("Price")).toHaveValue("3.50"));
     expect(field("Name (English)")).toHaveValue("Teh Tarik");
-    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Teh Tarik")).toBeInTheDocument();
+    // The breadcrumb extra is set in an effect after the form fills.
+    expect(await within(screen.getByRole("navigation", { name: "Breadcrumb" })).findByText("Teh Tarik")).toBeInTheDocument();
     type("Price", "3.80");
     save();
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/admin/menu"));

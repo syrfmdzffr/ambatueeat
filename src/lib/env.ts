@@ -63,3 +63,13 @@ export function sessionSecretFromEnv(env: Record<string, string | undefined>): s
 export function sessionSecret(): string | null {
   return sessionSecretFromEnv(process.env);
 }
+
+/**
+ * PUBLIC_BASE_URL as the browser sees it: the build-time flag NEXT_PUBLIC_AMBATUEEAT_BASE_URL (set by
+ * next.config.ts; a plain `process.env.X` access so the inlining works). Empty means unset. The QR
+ * codes point here when it is a valid http(s) URL (see qrBaseUrl), else at the page's own origin.
+ */
+export function clientBaseUrl(): string | undefined {
+  const built = process.env.NEXT_PUBLIC_AMBATUEEAT_BASE_URL;
+  return built ? built : undefined;
+}

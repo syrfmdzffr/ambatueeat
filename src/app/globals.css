@@ -19,3 +19,10 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
+
+/* Admin printouts (the QR sheet, invoices): A4 with a modest margin. The admin shell hides itself
+   with print:hidden, so only the page's content reaches the paper. */
+@page {
+  size: A4;
+  margin: 12mm;
+}
