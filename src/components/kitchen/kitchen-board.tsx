@@ -5,18 +5,20 @@
 // its parent and uses no fixed positioning or document title.
 import { RotateCcw, X } from "lucide-react";
 import { useState } from "react";
+import { CancelOrderDialog } from "./cancel-order-dialog";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import { KITCHEN_COLUMNS, kitchenColumns, type KitchenFilter } from "@/domain/kitchen";
 import type { DiningTable, Order } from "@/domain/types";
-import { t, tableLabel, type Lang } from "@/i18n/dict";
+import { t, tableLabel, tf, type Lang } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
 import { KitchenColumn } from "./kitchen-column";
 import { KitchenHeader } from "./kitchen-header";
 import { OrderTicket } from "./order-ticket";
-import { useSoundPref, type Chime } from "./sound";
+import { createAudioChime, useSoundPref, type Chime } from "./sound";
 import { useKitchenActions } from "./use-kitchen-actions";
 import { useKitchenOrders } from "./use-kitchen-orders";
+import { useNewOrderChime } from "./use-new-order-chime";
 import { useNow } from "./use-now";
 
 export interface KitchenBoardProps {
@@ -34,11 +36,27 @@ function nameOf(order: Order, tables: DiningTable[], lang: Lang): string {
   return table ? tableLabel(table, lang) : order.tableId;
 }
 
-export function KitchenBoard({ now = systemNow, tickMs = 1000, className }: KitchenBoardProps) {
+export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000, className }: KitchenBoardProps) {
   const [lang] = useLang();
   const [soundOn, setSoundOn] = useSoundPref();
   const [filter, setFilter] = useState<KitchenFilter>("today");
-  const { data, error, refresh } = useKitchenOrders();
+  // Made once; createAudioChime touches no Audio until the first play or prime.
+  const [chime] = useState(() => chimeProp ?? createAudioChime());
+  const sound = useNewOrderChime(chime, soundOn);
+  const [announcement, setAnnouncement] = useState("");
+  const [cancelling, setCancelling] = useState<Order | null>(null);
+  const { data, error, refresh } = useKitchenOrders({
+    // One chime per refresh, however many orders arrived in it; the live region names them all.
+    onArrive(orders) {
+      sound.ring();
+      const tables = data?.tables ?? [];
+      setAnnouncement(
+        orders
+          .map((o) => tf("newOrderAnnounce", lang, { id: o.id, table: nameOf(o, tables, lang) }))
+          .join(". "),
+      );
+    },
+  });
   const actions = useKitchenActions(refresh);
   const current = useNow(now, tickMs);
 
@@ -53,8 +71,17 @@ export function KitchenBoard({ now = systemNow, tickMs = 1000, className }: Kitc
         filter={filter}
         onFilter={setFilter}
         soundOn={soundOn}
-        onToggleSound={() => setSoundOn(!soundOn)}
+        onToggleSound={() => {
+          // Turning sound on is a user gesture: use it to unlock audio too.
+          if (!soundOn) sound.unblock();
+          setSoundOn(!soundOn);
+        }}
+        soundBlocked={sound.blocked}
+        onUnblockSound={sound.unblock}
       />
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
       {actions.error ? (
         <div
           role="alert"
@@ -111,12 +138,25 @@ export function KitchenBoard({ now = systemNow, tickMs = 1000, className }: Kitc
                   lang={lang}
                   busy={actions.pending.has(order.id)}
                   onAdvance={() => void actions.advance(order)}
+                  onCancel={column === "New" ? () => setCancelling(order) : undefined}
                 />
               ))}
             </KitchenColumn>
           ))}
         </div>
       )}
+      {cancelling && data ? (
+        <CancelOrderDialog
+          order={cancelling}
+          tableName={nameOf(cancelling, data.tables, lang)}
+          lang={lang}
+          onConfirm={async () => {
+            await actions.cancel(cancelling);
+            setCancelling(null);
+          }}
+          onKeep={() => setCancelling(null)}
+        />
+      ) : null}
     </div>
   );
 }

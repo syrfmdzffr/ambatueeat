@@ -12,6 +12,9 @@ export interface KitchenHeaderProps {
   onFilter(f: KitchenFilter): void;
   soundOn: boolean;
   onToggleSound(): void;
+  /** The browser refused to play: the sound button asks for a tap instead. */
+  soundBlocked: boolean;
+  onUnblockSound(): void;
 }
 
 const filters: { value: KitchenFilter; label: DictKey }[] = [
@@ -27,7 +30,16 @@ const pillClass = (on: boolean) =>
     on ? "bg-brand text-ink" : "bg-[#2A2A2A] text-white hover:bg-[#3A3A3A]",
   );
 
-export function KitchenHeader({ lang, active, filter, onFilter, soundOn, onToggleSound }: KitchenHeaderProps) {
+export function KitchenHeader({
+  lang,
+  active,
+  filter,
+  onFilter,
+  soundOn,
+  onToggleSound,
+  soundBlocked,
+  onUnblockSound,
+}: KitchenHeaderProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 bg-ink px-4 py-3 text-white sm:px-6">
       <div className="flex items-center gap-3.5">
@@ -54,9 +66,15 @@ export function KitchenHeader({ lang, active, filter, onFilter, soundOn, onToggl
             </button>
           ))}
         </div>
-        <button type="button" aria-pressed={soundOn} onClick={onToggleSound} className={pillClass(false)}>
-          {t(soundOn ? "soundOn" : "soundOff", lang)}
-        </button>
+        {soundBlocked ? (
+          <button type="button" onClick={onUnblockSound} className={pillClass(true)}>
+            {t("soundBlocked", lang)}
+          </button>
+        ) : (
+          <button type="button" aria-pressed={soundOn} onClick={onToggleSound} className={pillClass(false)}>
+            {t(soundOn ? "soundOn" : "soundOff", lang)}
+          </button>
+        )}
         <LangToggle />
       </div>
     </header>
