@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bm, cartSummary, columnCount, en, spiceLabel, t, tableLabel, tf } from "./dict";
+import { bm, cartSummary, columnCount, en, roleLabel, spiceLabel, t, tableLabel, tf } from "./dict";
 
 describe("dict", () => {
   it("translates a key to BM", () => {
@@ -100,5 +100,32 @@ describe("kitchen copy", () => {
   it("tableLabel drops the seed's Table prefix", () => {
     expect(tableLabel({ name: "Table 3" }, "bm")).toBe("Meja 3");
     expect(tableLabel({ name: "Table 3" }, "en")).toBe("Table 3");
+  });
+});
+
+describe("staff copy", () => {
+  it("has every staff sign-in key in EN and BM", () => {
+    const keys = [
+      "signInTitle",
+      "staffId",
+      "password",
+      "signIn",
+      "signOut",
+      "signInInvalid",
+      "signInLimited",
+      "authNotConfigured",
+      "notAllowed",
+      "notAllowedDemo",
+      "viewAs",
+      "roleOwner",
+      "roleFullTime",
+      "rolePartTime",
+    ];
+    for (const key of keys) {
+      expect(en, key).toHaveProperty(key);
+      expect(bm, key).toHaveProperty(key);
+    }
+    expect(tf("notAllowed", "en", { role: roleLabel("PartTime", "en") })).toBe("Your role (Part-time) can't open this page.");
+    expect(roleLabel("FullTime", "bm")).toBe("Sepenuh masa");
   });
 });

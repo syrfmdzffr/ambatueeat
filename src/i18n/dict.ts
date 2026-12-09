@@ -1,4 +1,4 @@
-import type { DiningTable, Lang } from "@/domain/types";
+import type { DiningTable, Lang, Role } from "@/domain/types";
 
 export type { Lang };
 
@@ -159,6 +159,23 @@ export const en = {
   keepOrder: "Keep order",
   newOrderAnnounce: "New order {id} for {table}",
   dismiss: "Dismiss",
+
+  // ---- Staff sign-in (plan 4) ----
+  signInTitle: "Staff sign in",
+  staffId: "Staff ID",
+  password: "Password",
+  signIn: "Sign in",
+  signOut: "Sign out",
+  signInInvalid: "Staff ID or password is wrong.",
+  signInLimited: "Too many tries. Wait a few minutes and try again.",
+  authNotConfigured: "Staff sign-in is off: set SESSION_SECRET (32+ characters) and restart.",
+  notAllowed: "Your role ({role}) can't open this page.",
+  notAllowedDemo: "Switch role in the top bar to see it.",
+  viewAs: "View as",
+  roleOwner: "Owner",
+  roleFullTime: "Full-time",
+  rolePartTime: "Part-time",
+  staffLoading: "Checking who is signed in",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -305,6 +322,22 @@ export const bm: Record<DictKey, string> = {
   keepOrder: "Kekalkan pesanan",
   newOrderAnnounce: "Pesanan baharu {id} untuk {table}",
   dismiss: "Tutup",
+
+  signInTitle: "Log masuk staf",
+  staffId: "ID staf",
+  password: "Kata laluan",
+  signIn: "Log masuk",
+  signOut: "Log keluar",
+  signInInvalid: "ID staf atau kata laluan salah.",
+  signInLimited: "Terlalu banyak cubaan. Tunggu beberapa minit dan cuba lagi.",
+  authNotConfigured: "Log masuk staf dimatikan: tetapkan SESSION_SECRET (32+ aksara) dan mula semula.",
+  notAllowed: "Peranan anda ({role}) tidak boleh membuka halaman ini.",
+  notAllowedDemo: "Tukar peranan di bar atas untuk melihatnya.",
+  viewAs: "Lihat sebagai",
+  roleOwner: "Pemilik",
+  roleFullTime: "Sepenuh masa",
+  rolePartTime: "Separuh masa",
+  staffLoading: "Menyemak siapa yang log masuk",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
@@ -355,4 +388,11 @@ const allergenKeys: Record<string, DictKey> = {
 export function allergenLabel(id: string, lang: Lang): string {
   const key = allergenKeys[id];
   return key ? t(key, lang) : id;
+}
+
+const roleKeys: Record<Role, DictKey> = { Owner: "roleOwner", FullTime: "roleFullTime", PartTime: "rolePartTime" };
+
+/** "Owner" / "Full-time" / "Part-time" (BM: "Pemilik" / "Sepenuh masa" / "Separuh masa"). */
+export function roleLabel(role: Role, lang: Lang): string {
+  return t(roleKeys[role], lang);
 }
