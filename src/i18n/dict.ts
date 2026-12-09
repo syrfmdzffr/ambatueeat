@@ -112,6 +112,8 @@ export const en = {
   cancel: "Cancel",
   paymentProcessing: "Confirming your payment…",
   paymentFailed: "Payment was not completed. You can try again.",
+  whoPays: "Who pays?",
+  chooseSplit: "Choose how to split the bill.",
 
   // Order tracker
   statusPaid: "Paid",
@@ -226,6 +228,8 @@ export const bm: Record<DictKey, string> = {
   cancel: "Batal",
   paymentProcessing: "Mengesahkan pembayaran anda…",
   paymentFailed: "Pembayaran tidak berjaya. Anda boleh cuba lagi.",
+  whoPays: "Siapa bayar?",
+  chooseSplit: "Pilih cara membahagi bil.",
 
   statusPaid: "Sudah dibayar",
   statusReceived: "Diterima dapur",

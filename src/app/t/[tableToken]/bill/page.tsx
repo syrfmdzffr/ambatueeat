@@ -1,6 +1,11 @@
-import { TabPlaceholder } from "@/components/diner/tab-placeholder";
+import { Suspense } from "react";
+import { BillScreen } from "@/components/diner/bill-screen";
 
-// Placeholder until the screen lands (plan 2, Tasks 10 and 11).
+// BillScreen reads the ToyyibPay return query (useSearchParams), so it waits inside <Suspense>.
 export default function DinerBillPage() {
-  return <TabPlaceholder tab="navBill" />;
+  return (
+    <Suspense>
+      <BillScreen />
+    </Suspense>
+  );
 }
