@@ -130,7 +130,7 @@ export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000,
           />
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 auto-rows-min gap-4 overflow-y-auto p-4 sm:px-6 lg:auto-rows-auto lg:grid-cols-3 lg:overflow-hidden">
+        <div className="grid min-h-0 flex-1 auto-rows-min gap-4 overflow-y-auto p-4 sm:px-6 md:auto-rows-auto md:grid-cols-3 md:overflow-hidden">
           {KITCHEN_COLUMNS.map((column) => (
             <KitchenColumn key={column} column={column} count={columns[column].length} lang={lang}>
               {columns[column].map((order) => (
