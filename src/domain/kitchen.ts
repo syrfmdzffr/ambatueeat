@@ -31,6 +31,26 @@ export function prepTargetSec(order: Pick<Order, "items">, items: Item[]): numbe
   return slowest * 60;
 }
 
+/**
+ * The order's pacing dish: the line with the highest prepTargetMin (ties go to the lower item id).
+ * The order is ready when this dish is, so prep time is credited to it alone. Null with no known dish.
+ */
+export function pacingItemId(order: Pick<Order, "items">, items: Item[]): string | null {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  let best: Item | null = null;
+  for (const line of order.items) {
+    const item = byId.get(line.itemId);
+    if (!item) continue;
+    if (
+      best === null ||
+      item.prepTargetMin > best.prepTargetMin ||
+      (item.prepTargetMin === best.prepTargetMin && item.id < best.id)
+    )
+      best = item;
+  }
+  return best?.id ?? null;
+}
+
 /** ok below 75% of the target, warn from 75% up to the target, late past it. */
 export function timerTone(elapsedSec: number, targetSec: number): TimerTone {
   if (targetSec <= 0) return "ok";
