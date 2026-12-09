@@ -1,0 +1,459 @@
+// Real-mode DataStore over Prisma + SQLite. Behaves exactly like BrowserStore
+// (the shared contract in store.contract.ts runs against both). Server-only.
+import { canTransition, formatOrderId } from "@/domain/order-status";
+import { calcTotals } from "@/domain/pricing";
+import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
+import type {
+  CartLine,
+  Category,
+  DiningTable,
+  Item,
+  Order,
+  OrderStatus,
+  Participant,
+  Promotion,
+  TableSession,
+} from "@/domain/types";
+import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { buildSeed } from "./seed";
+import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
+
+type Tx = Prisma.TransactionClient;
+
+export interface PrismaStoreOptions {
+  now?: () => Date;
+}
+
+// ---------------------------------------------------------------------------
+// Row -> domain mapping. Extra columns (position, seq, joinedAt, ...) are dropped here.
+
+const iso = (d: Date) => d.toISOString();
+const isoOrNull = (d: Date | null) => (d ? d.toISOString() : null);
+
+type ItemRow = Prisma.ItemGetPayload<object>;
+type TableRow = Prisma.DiningTableGetPayload<object>;
+type SessionRow = Prisma.TableSessionGetPayload<object>;
+type ParticipantRow = Prisma.ParticipantGetPayload<object>;
+type CartLineRow = Prisma.CartLineGetPayload<object>;
+type PromotionRow = Prisma.PromotionGetPayload<object>;
+const orderInclude = { items: { orderBy: { position: "asc" } } } as const;
+type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
+
+function parseAllergens(raw: string): string[] {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function toItem(r: ItemRow): Item {
+  return {
+    id: r.id,
+    categoryId: r.categoryId,
+    nameEn: r.nameEn,
+    nameBm: r.nameBm,
+    descEn: r.descEn,
+    descBm: r.descBm,
+    priceSen: r.priceSen,
+    imageUrl: r.imageUrl,
+    halal: r.halal,
+    spiceLevel: r.spiceLevel as Item["spiceLevel"],
+    allergens: parseAllergens(r.allergens),
+    prepTargetMin: r.prepTargetMin,
+    available: r.available,
+  };
+}
+
+const toTable = (r: TableRow): DiningTable => ({ id: r.id, name: r.name, qrToken: r.qrToken, status: r.status });
+
+const toSession = (r: SessionRow): TableSession => ({
+  id: r.id,
+  tableId: r.tableId,
+  openedAt: iso(r.openedAt),
+  closedAt: isoOrNull(r.closedAt),
+});
+
+const toParticipant = (r: ParticipantRow): Participant => ({
+  id: r.id,
+  sessionId: r.sessionId,
+  displayName: r.displayName,
+});
+
+const toCartLine = (r: CartLineRow): CartLine => ({
+  sessionId: r.sessionId,
+  participantId: r.participantId,
+  itemId: r.itemId,
+  qty: r.qty,
+  remarks: r.remarks,
+});
+
+const toPromotion = (r: PromotionRow): Promotion => ({
+  id: r.id,
+  code: r.code,
+  percent: r.percent,
+  validFrom: iso(r.validFrom),
+  validTo: iso(r.validTo),
+  active: r.active,
+});
+
+function toOrder(r: OrderRow): Order {
+  return {
+    id: r.id,
+    tableId: r.tableId,
+    sessionId: r.sessionId,
+    status: r.status,
+    promoId: r.promoId,
+    items: r.items.map((i) => ({
+      itemId: i.itemId,
+      participantId: i.participantId,
+      qty: i.qty,
+      unitPriceSen: i.unitPriceSen,
+      remarks: i.remarks,
+    })),
+    subtotalSen: r.subtotalSen,
+    serviceSen: r.serviceSen,
+    discountSen: r.discountSen,
+    totalSen: r.totalSen,
+    createdAt: iso(r.createdAt),
+    paidAt: isoOrNull(r.paidAt),
+    cookingAt: isoOrNull(r.cookingAt),
+    readyAt: isoOrNull(r.readyAt),
+    servedAt: isoOrNull(r.servedAt),
+    cancelledAt: isoOrNull(r.cancelledAt),
+  };
+}
+
+const seqOf = (orderId: string) => Number(orderId.slice(2)) || 0;
+
+function randomId(prefix: string): string {
+  return `${prefix}-${globalThis.crypto.randomUUID()}`;
+}
+
+// ---------------------------------------------------------------------------
+// Seeding
+
+/**
+ * Replaces everything in the database with buildSeed(now). Used by `npm run seed`
+ * and by the tests. Runs in one transaction.
+ */
+export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<void> {
+  const seed = buildSeed(now);
+  await prisma.$transaction(
+    async (tx) => {
+      // Children first, so foreign keys never point at missing rows.
+      await tx.orderItem.deleteMany();
+      await tx.order.deleteMany();
+      await tx.cartLine.deleteMany();
+      await tx.participant.deleteMany();
+      await tx.tableSession.deleteMany();
+      await tx.item.deleteMany();
+      await tx.category.deleteMany();
+      await tx.diningTable.deleteMany();
+      await tx.promotion.deleteMany();
+      await tx.employee.deleteMany();
+      await tx.orderSeq.deleteMany();
+
+      await tx.category.createMany({ data: seed.categories });
+      await tx.item.createMany({
+        data: seed.items.map((i, position) => ({ ...i, position, allergens: JSON.stringify(i.allergens) })),
+      });
+      await tx.diningTable.createMany({ data: seed.tables.map((t, position) => ({ ...t, position })) });
+      await tx.promotion.createMany({
+        data: seed.promotions.map((p) => ({ ...p, validFrom: new Date(p.validFrom), validTo: new Date(p.validTo) })),
+      });
+      await tx.employee.createMany({ data: seed.employees });
+      await tx.order.createMany({
+        data: seed.orders.map((o) => ({
+          id: o.id,
+          seq: seqOf(o.id),
+          tableId: o.tableId,
+          sessionId: o.sessionId,
+          status: o.status,
+          promoId: o.promoId,
+          subtotalSen: o.subtotalSen,
+          serviceSen: o.serviceSen,
+          discountSen: o.discountSen,
+          totalSen: o.totalSen,
+          createdAt: new Date(o.createdAt),
+          paidAt: o.paidAt ? new Date(o.paidAt) : null,
+          cookingAt: o.cookingAt ? new Date(o.cookingAt) : null,
+          readyAt: o.readyAt ? new Date(o.readyAt) : null,
+          servedAt: o.servedAt ? new Date(o.servedAt) : null,
+          cancelledAt: o.cancelledAt ? new Date(o.cancelledAt) : null,
+        })),
+      });
+      await tx.orderItem.createMany({
+        data: seed.orders.flatMap((o) => o.items.map((i, position) => ({ ...i, orderId: o.id, position }))),
+      });
+      await tx.orderSeq.create({ data: { id: 1, next: seed.nextOrderSeq } });
+    },
+    { timeout: 60_000 },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Store
+
+export class PrismaStore implements DataStore {
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly prisma: PrismaClient,
+    opts: PrismaStoreOptions = {},
+  ) {
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  async listCategories(): Promise<Category[]> {
+    const rows = await this.prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
+    return rows.map(({ id, nameEn, nameBm, sortOrder }) => ({ id, nameEn, nameBm, sortOrder }));
+  }
+
+  async listItems(): Promise<Item[]> {
+    const rows = await this.prisma.item.findMany({ orderBy: [{ position: "asc" }, { id: "asc" }] });
+    return rows.map(toItem);
+  }
+
+  async listTables(): Promise<DiningTable[]> {
+    const rows = await this.prisma.diningTable.findMany({ orderBy: [{ position: "asc" }, { id: "asc" }] });
+    return rows.map(toTable);
+  }
+
+  async getTableByToken(token: string): Promise<DiningTable | null> {
+    const row = await this.prisma.diningTable.findUnique({ where: { qrToken: token } });
+    return row ? toTable(row) : null;
+  }
+
+  async openSession(tableId: string): Promise<TableSession> {
+    return this.prisma.$transaction(async (tx) => {
+      const table = await tx.diningTable.findUnique({ where: { id: tableId }, select: { id: true } });
+      if (!table) throw new StoreError("NOT_FOUND", `table ${tableId}`);
+      const existing = await tx.tableSession.findFirst({
+        where: { tableId, closedAt: null },
+        orderBy: { openedAt: "asc" },
+      });
+      if (existing) return toSession(existing);
+      const created = await tx.tableSession.create({
+        data: { id: randomId("sess"), tableId, openedAt: this.now(), closedAt: null },
+      });
+      return toSession(created);
+    });
+  }
+
+  async joinSession(sessionId: string, displayName: string): Promise<Participant> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.requireSession(tx, sessionId);
+      const row = await tx.participant.create({
+        data: { id: randomId("part"), sessionId, displayName: displayName.trim(), joinedAt: this.now() },
+      });
+      return toParticipant(row);
+    });
+  }
+
+  async getSession(sessionId: string): Promise<SessionView> {
+    const row = await this.prisma.tableSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        participants: { orderBy: [{ joinedAt: "asc" }, { id: "asc" }] },
+        cartLines: { orderBy: [{ addedAt: "asc" }, { participantId: "asc" }, { itemId: "asc" }] },
+      },
+    });
+    if (!row) throw new StoreError("NOT_FOUND", `session ${sessionId}`);
+    const { participants, cartLines, ...session } = row;
+    return {
+      session: toSession(session),
+      participants: participants.map(toParticipant),
+      lines: cartLines.map(toCartLine),
+    };
+  }
+
+  async setCartLine(
+    sessionId: string,
+    participantId: string,
+    itemId: string,
+    qty: number,
+    remarks?: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await this.requireSession(tx, sessionId);
+      const participant = await tx.participant.findFirst({ where: { id: participantId, sessionId } });
+      if (!participant) throw new StoreError("NOT_FOUND", `participant ${participantId}`);
+      const item = await tx.item.findUnique({ where: { id: itemId }, select: { id: true } });
+      if (!item) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+
+      const key = { participantId_itemId: { participantId, itemId } };
+      const n = Math.floor(qty);
+      if (!(n > 0)) {
+        await tx.cartLine.deleteMany({ where: { participantId, itemId } });
+        return;
+      }
+      await tx.cartLine.upsert({
+        where: key,
+        create: { sessionId, participantId, itemId, qty: n, remarks: remarks ?? "", addedAt: this.now() },
+        update: remarks === undefined ? { qty: n } : { qty: n, remarks },
+      });
+    });
+  }
+
+  async findPromo(code: string): Promise<Promotion | null> {
+    const promo = await this.promoByCode(this.prisma, code);
+    return promo ? toPromotion(promo) : null;
+  }
+
+  async createOrder(sessionId: string, promoCode?: string): Promise<Order> {
+    return this.prisma.$transaction(async (tx) => {
+      const session = await this.requireSession(tx, sessionId);
+      const lines = await tx.cartLine.findMany({
+        where: { sessionId },
+        orderBy: [{ addedAt: "asc" }, { participantId: "asc" }, { itemId: "asc" }],
+        include: { item: { select: { priceSen: true } } },
+      });
+      if (lines.length === 0) throw new StoreError("EMPTY_CART");
+
+      const now = this.now();
+      let promo: Promotion | null = null;
+      if (promoCode !== undefined && promoCode.trim() !== "") {
+        const row = await this.promoByCode(tx, promoCode);
+        promo = row ? toPromotion(row) : null;
+        if (!isPromoUsable(promo, now)) throw new StoreError("PROMO_INVALID", promoCode);
+      }
+
+      // Prices are captured now; later menu price changes do not touch this order.
+      const items = lines.map((l) => ({
+        itemId: l.itemId,
+        participantId: l.participantId,
+        qty: l.qty,
+        unitPriceSen: l.item.priceSen,
+        remarks: l.remarks,
+      }));
+
+      const counter = await tx.orderSeq.update({ where: { id: 1 }, data: { next: { increment: 1 } } });
+      const seq = counter.next - 1;
+      const id = formatOrderId(seq);
+
+      const row = await tx.order.create({
+        data: {
+          id,
+          seq,
+          tableId: session.tableId,
+          sessionId,
+          status: "PendingPayment",
+          promoId: promo?.id ?? null,
+          ...calcTotals(items, promo?.percent ?? null),
+          createdAt: now,
+          items: { create: items.map((i, position) => ({ ...i, position })) },
+        },
+        include: orderInclude,
+      });
+      await tx.cartLine.deleteMany({ where: { sessionId } });
+      return toOrder(row);
+    });
+  }
+
+  async markOrderPaid(orderId: string): Promise<Order> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await this.requireOrder(tx, orderId);
+      if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
+      return this.applyTransition(tx, order, "New");
+    });
+  }
+
+  async updateOrderStatus(orderId: string, to: OrderStatus): Promise<Order> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await this.requireOrder(tx, orderId);
+      return this.applyTransition(tx, order, to);
+    });
+  }
+
+  async getOrder(orderId: string): Promise<Order | null> {
+    const row = await this.prisma.order.findUnique({ where: { id: orderId }, include: orderInclude });
+    return row ? toOrder(row) : null;
+  }
+
+  async listOrders(filter: OrderFilter = {}): Promise<Order[]> {
+    const { statuses, since } = filter;
+    const where: Prisma.OrderWhereInput = {};
+    if (statuses) where.status = { in: statuses };
+    if (since !== undefined) {
+      const sinceDate = new Date(since);
+      // Same as BrowserStore: an unparseable `since` matches nothing.
+      if (Number.isNaN(sinceDate.getTime())) return [];
+      where.createdAt = { gte: sinceDate };
+    }
+    // Items are loaded with a join on the same filter instead of `include`: with a month of history,
+    // `include` would bind one parameter per order and pass SQLite's bound-parameter limit.
+    const [rows, items] = await this.prisma.$transaction([
+      this.prisma.order.findMany({ where, orderBy: [{ createdAt: "desc" }, { seq: "desc" }] }),
+      this.prisma.orderItem.findMany({ where: { order: where }, orderBy: [{ orderId: "asc" }, { position: "asc" }] }),
+    ]);
+    const byOrder = new Map<string, OrderRow["items"]>();
+    for (const i of items) {
+      const list = byOrder.get(i.orderId);
+      if (list) list.push(i);
+      else byOrder.set(i.orderId, [i]);
+    }
+    return rows.map((r) => toOrder({ ...r, items: byOrder.get(r.id) ?? [] }));
+  }
+
+  // -------------------------------------------------------------------------
+  // Helpers
+
+  private async requireSession(tx: Tx, sessionId: string): Promise<SessionRow> {
+    const session = await tx.tableSession.findUnique({ where: { id: sessionId } });
+    if (!session) throw new StoreError("NOT_FOUND", `session ${sessionId}`);
+    return session;
+  }
+
+  private async requireOrder(tx: Tx, orderId: string) {
+    const order = await tx.order.findUnique({ where: { id: orderId } });
+    if (!order) throw new StoreError("NOT_FOUND", `order ${orderId}`);
+    return order;
+  }
+
+  private async promoByCode(db: Tx | PrismaClient, code: string): Promise<PromotionRow | null> {
+    // Few promos, and SQLite has no case-insensitive mode in Prisma: compare normalised codes here,
+    // exactly as BrowserStore does.
+    const wanted = normalizePromoCode(code);
+    const all = await db.promotion.findMany({ orderBy: { id: "asc" } });
+    return all.find((p) => normalizePromoCode(p.code) === wanted) ?? null;
+  }
+
+  /** Validates and applies a status change, with its timestamp and table/session side effects. */
+  private async applyTransition(
+    tx: Tx,
+    order: { id: string; status: OrderStatus; tableId: string; sessionId: string | null },
+    to: OrderStatus,
+  ): Promise<Order> {
+    if (!canTransition(order.status, to)) throw new StoreError("BAD_TRANSITION", `${order.status} -> ${to}`);
+    const at = this.now();
+    const stamp: Prisma.OrderUpdateManyMutationInput =
+      to === "New"
+        ? { paidAt: at }
+        : to === "Cooking"
+          ? { cookingAt: at }
+          : to === "Ready"
+            ? { readyAt: at }
+            : to === "Served"
+              ? { servedAt: at }
+              : { cancelledAt: at };
+    // Guarded on the status we read, so a concurrent change can never be applied twice.
+    const { count } = await tx.order.updateMany({
+      where: { id: order.id, status: order.status },
+      data: { status: to, ...stamp },
+    });
+    if (count !== 1) throw new StoreError("BAD_TRANSITION", `${order.status} -> ${to}`);
+
+    if (to === "New") {
+      await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: "Occupied" } });
+    } else if (to === "Served") {
+      await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: "Available" } });
+      if (order.sessionId) {
+        await tx.tableSession.updateMany({ where: { id: order.sessionId, closedAt: null }, data: { closedAt: at } });
+      }
+    }
+    const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
+    return toOrder(row);
+  }
+}
