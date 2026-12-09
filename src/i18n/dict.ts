@@ -79,6 +79,7 @@ export const en = {
   joinTitle: "Who's eating?",
   joinName: "Your name",
   joinButton: "Join table",
+  joinNameInvalid: "Enter a name of 1 to 40 characters.",
   tableNotFoundTitle: "Table not found",
   tableNotFoundBody: "This QR code is not one of ours. Ask the staff for help.",
   sessionEndedTitle: "This table's order is complete",
@@ -115,6 +116,7 @@ export const en = {
 
   // Errors
   genericError: "Something went wrong. Please try again.",
+  retry: "Try again",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -185,6 +187,7 @@ export const bm: Record<DictKey, string> = {
   joinTitle: "Siapa yang makan?",
   joinName: "Nama anda",
   joinButton: "Sertai meja",
+  joinNameInvalid: "Masukkan nama antara 1 hingga 40 aksara.",
   tableNotFoundTitle: "Meja tidak dijumpai",
   tableNotFoundBody: "Kod QR ini bukan milik kami. Minta bantuan kakitangan.",
   sessionEndedTitle: "Pesanan meja ini telah selesai",
@@ -218,6 +221,7 @@ export const bm: Record<DictKey, string> = {
   orderCancelled: "Pesanan ini telah dibatalkan.",
 
   genericError: "Ada masalah. Sila cuba lagi.",
+  retry: "Cuba lagi",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
