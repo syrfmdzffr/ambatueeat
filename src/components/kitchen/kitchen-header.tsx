@@ -75,7 +75,8 @@ export function KitchenHeader({
             {t(soundOn ? "soundOn" : "soundOff", lang)}
           </button>
         )}
-        <LangToggle />
+        {/* LangToggle's ink focus ring would vanish against the black header too. */}
+        <LangToggle className="[&_button:focus-visible]:outline-brand" />
       </div>
     </header>
   );

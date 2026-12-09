@@ -4,7 +4,7 @@
 // useKitchenOrders. Time and sound are injectable, so tests control both. Embeddable: it fills
 // its parent and uses no fixed positioning or document title.
 import { RotateCcw, X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { CancelOrderDialog } from "./cancel-order-dialog";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
@@ -45,6 +45,9 @@ export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000,
   const sound = useNewOrderChime(chime, soundOn);
   const [announcement, setAnnouncement] = useState("");
   const [cancelling, setCancelling] = useState<Order | null>(null);
+  // A ticket moved from the keyboard is re-mounted in its new column; its button takes focus back.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const clearFocusId = useCallback(() => setFocusId(null), []);
   const { data, error, refresh } = useKitchenOrders({
     // One chime per refresh, however many orders arrived in it; the live region names them all.
     onArrive(orders) {
@@ -137,7 +140,13 @@ export function KitchenBoard({ now = systemNow, chime: chimeProp, tickMs = 1000,
                   now={current}
                   lang={lang}
                   busy={actions.pending.has(order.id)}
-                  onAdvance={() => void actions.advance(order)}
+                  onAdvance={(viaKeyboard) =>
+                    void actions.advance(order).then(() => {
+                      if (viaKeyboard) setFocusId(order.id);
+                    })
+                  }
+                  focusAction={focusId === order.id}
+                  onFocused={clearFocusId}
                   onCancel={column === "New" ? () => setCancelling(order) : undefined}
                 />
               ))}

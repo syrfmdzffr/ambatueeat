@@ -1,7 +1,7 @@
 "use client";
 // One order on the kitchen board: table, timer, id and paid (or cooked-in) time, the dishes merged
 // per dish, the remarks, and the one big button that moves the order on.
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Button, type ButtonVariant } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import {
@@ -23,7 +23,11 @@ export interface OrderTicketProps {
   now: Date;
   lang: Lang;
   busy: boolean;
-  onAdvance(): void;
+  /** `viaKeyboard`: the click came from Enter or Space (detail 0). */
+  onAdvance(viaKeyboard: boolean): void;
+  /** Focus the action button once (a keyboard move landed this ticket in a new column). */
+  focusAction?: boolean;
+  onFocused?(): void;
   /** New tickets only: asks to cancel the order. */
   onCancel?(): void;
 }
@@ -50,9 +54,17 @@ export function OrderTicket({
   lang,
   busy,
   onAdvance,
+  focusAction = false,
+  onFocused,
   onCancel,
 }: OrderTicketProps) {
   const titleId = useId();
+  const actionRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focusAction) return;
+    actionRef.current?.focus();
+    onFocused?.();
+  }, [focusAction, onFocused]);
   const timer = kitchenTimer(order, items, now);
   const elapsed = formatElapsed(timer.elapsedSec);
   const lines = kitchenLines(order, items, lang);
@@ -79,14 +91,18 @@ export function OrderTicket({
             {tableName}
           </h3>
           <span
-            aria-label={tf(column === "Ready" ? "timerWaiting" : "timerSincePaid", lang, { time: elapsed })}
+            aria-hidden
             className={cx("rounded-lg px-2.5 py-0.5 text-[15px] font-extrabold tabular-nums", pill[timer.tone])}
           >
             {elapsed}
           </span>
+          <span className="sr-only">
+            {tf(column === "Ready" ? "timerWaiting" : "timerSincePaid", lang, { time: elapsed })}
+          </span>
         </div>
         <p className="text-xs text-muted">{meta ? `#${order.id} · ${meta}` : `#${order.id}`}</p>
-        {column !== "Ready" && timer.tone !== "ok" ? (
+        {/* Ready keeps its cooked-in tone, so a red Ready ticket says why too. */}
+        {timer.tone !== "ok" ? (
           <p className={cx("text-xs font-bold", timer.tone === "late" ? "text-red-800" : "text-ink")}>
             {tf(timer.tone === "late" ? "overTarget" : "nearTarget", lang, { min: targetMin })}
           </p>
@@ -111,7 +127,8 @@ export function OrderTicket({
           className="w-full font-extrabold"
           disabled={busy}
           aria-busy={busy}
-          onClick={onAdvance}
+          ref={actionRef}
+          onClick={(e) => onAdvance(e.detail === 0)}
         >
           {t(action.label, lang)}
         </Button>

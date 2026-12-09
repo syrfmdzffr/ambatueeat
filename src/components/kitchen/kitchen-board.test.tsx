@@ -64,13 +64,13 @@ describe("KitchenBoard", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { clock } = await renderKitchen();
     const t7 = ticket("Table 7");
-    expect(within(t7).getByLabelText("10:00 since paid")).toHaveTextContent("10:00");
+    expect(within(t7).getByText("10:00 since paid")).toBeInTheDocument();
     expect(within(t7).getByText("Near the 12 min target")).toBeInTheDocument();
     expect(t7).toHaveAttribute("data-tone", "warn");
 
     clock.now = new Date(KITCHEN_NOW.getTime() + 121_000);
     act(() => vi.advanceTimersByTime(1000));
-    expect(within(t7).getByLabelText("12:01 since paid")).toHaveTextContent("12:01");
+    expect(within(t7).getByText("12:01 since paid")).toBeInTheDocument();
     expect(within(t7).getByText("Over the 12 min target")).toBeInTheDocument();
     expect(t7).toHaveAttribute("data-tone", "late");
   });
@@ -79,7 +79,35 @@ describe("KitchenBoard", () => {
     await renderKitchen();
     const t10 = within(ticket("Table 10"));
     expect(t10.getByText(/Cooked in 11:00/)).toBeInTheDocument();
-    expect(t10.getByLabelText("Waiting 4:00")).toHaveTextContent("4:00");
+    expect(t10.getByText("Waiting 4:00")).toBeInTheDocument();
+  });
+
+  it("the timer pill is announced as text, not an aria-label on a span", async () => {
+    await renderKitchen();
+    const t7 = ticket("Table 7");
+    // aria-label is not allowed on a generic element, so screen readers may skip it.
+    expect(t7.querySelector("span[aria-label]")).toBeNull();
+    const visible = within(t7).getByText("10:00");
+    expect(visible).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("a Ready ticket cooked past its target says so, not only in red", async () => {
+    const clock = { now: new Date(KITCHEN_NOW) };
+    await renderKitchen({
+      clock,
+      async before(store) {
+        const order = await placePaidOrder(store); // Teh Tarik: 3 min target
+        clock.now = new Date(KITCHEN_NOW.getTime() + 5 * 60_000);
+        await store.updateOrderStatus(order.id, "Cooking");
+        await store.updateOrderStatus(order.id, "Ready");
+      },
+    });
+    const ready = region("Ready to serve");
+    const late = within(ready)
+      .getAllByRole("article")
+      .find((a) => a.getAttribute("data-tone") === "late");
+    expect(late).toBeDefined();
+    expect(within(late!).getByText("Over the 3 min target")).toBeInTheDocument();
   });
 
   it("oldest first within a column", async () => {
@@ -98,6 +126,26 @@ describe("KitchenBoard", () => {
     await waitFor(() => expect(articleNames(region("Cooking"))).toContain("Table 3"));
     expect((await store.getOrder(order.id))!.status).toBe("Cooking");
     expect(within(ticket("Table 3")).getByRole("button", { name: "Mark ready" })).toBeInTheDocument();
+  });
+
+  it("a keyboard move keeps focus on the ticket's new button", async () => {
+    await renderKitchen();
+    const start = within(ticket("Table 3")).getByRole("button", { name: "Start cooking" });
+    start.focus();
+    // A click from Enter or Space has detail 0.
+    fireEvent.click(start, { detail: 0 });
+    await waitFor(() => expect(articleNames(region("Cooking"))).toContain("Table 3"));
+    await waitFor(() =>
+      expect(within(ticket("Table 3")).getByRole("button", { name: "Mark ready" })).toHaveFocus(),
+    );
+  });
+
+  it("a pointer tap does not move focus to the moved ticket", async () => {
+    await renderKitchen();
+    const start = within(ticket("Table 3")).getByRole("button", { name: "Start cooking" });
+    fireEvent.click(start, { detail: 1 });
+    await waitFor(() => expect(articleNames(region("Cooking"))).toContain("Table 3"));
+    expect(within(ticket("Table 3")).getByRole("button", { name: "Mark ready" })).not.toHaveFocus();
   });
 
   it("double tap moves the order one step only", async () => {
@@ -174,6 +222,18 @@ describe("KitchenBoard", () => {
     for (const r of screen.getAllByRole("region")) {
       expect(within(r).getAllByRole("heading", { level: 2 })).toHaveLength(1);
       expect(within(r).getAllByRole("article")).toHaveLength(1);
+    }
+  });
+
+  it("every header control draws a yellow focus ring, so it shows on the black header", async () => {
+    await renderKitchen();
+    const header = screen.getByRole("banner");
+    for (const button of within(header).getAllByRole("button")) {
+      // The shared ink ring disappears on black; LangToggle's buttons get it from the wrapper.
+      const ring =
+        button.classList.contains("focus-visible:outline-brand") ||
+        button.closest(".\\[\\&_button\\:focus-visible\\]\\:outline-brand") !== null;
+      expect(ring, button.textContent ?? "").toBe(true);
     }
   });
 });
