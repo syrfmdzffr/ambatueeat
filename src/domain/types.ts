@@ -109,3 +109,14 @@ export interface Employee {
   type: "FullTime" | "PartTime";
   hourlyRateSen: number | null;
 }
+
+export type SplitMethod = "byItem" | "equal" | "onePays";
+
+export interface BillShare {
+  id: string;
+  orderId: string;
+  participantId: string;
+  amountSen: number;
+  method: SplitMethod;
+  paidAt: string | null;
+}
