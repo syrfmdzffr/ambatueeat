@@ -510,6 +510,12 @@ export const en = {
   demoResetDone: "Demo reset. Fresh data loaded.",
   demoViewCode: "View code",
   demoOpenFull: "Open {name} full screen",
+
+  // Home (/) in real mode
+  homeTagline: "Order from the table, cook from the screen, run the shop from one place.",
+  homeKitchenText: "Live tickets from new to served.",
+  homeAdminText: "Menu, tables, staff and sales.",
+  homeDinerNote: "Diners: scan the QR code on your table to order.",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -999,6 +1005,12 @@ export const bm: Record<DictKey, string> = {
   demoResetDone: "Demo telah diset semula. Data baharu dimuatkan.",
   demoViewCode: "Lihat kod",
   demoOpenFull: "Buka {name} skrin penuh",
+
+  // Home (/) in real mode
+  homeTagline: "Pesan dari meja, masak dari skrin, urus kedai dari satu tempat.",
+  homeKitchenText: "Tiket langsung dari baharu hingga dihidang.",
+  homeAdminText: "Menu, meja, staf dan jualan.",
+  homeDinerNote: "Pelanggan: imbas kod QR di meja anda untuk memesan.",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };

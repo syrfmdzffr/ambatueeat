@@ -33,6 +33,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The demo is the landing page of a demo build (307, so a later real-mode build at the same
+  // address is not shadowed by a cached redirect). Real mode keeps / as the staff index.
+  async redirects() {
+    return demo ? [{ source: "/", destination: "/demo", permanent: false }] : [];
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

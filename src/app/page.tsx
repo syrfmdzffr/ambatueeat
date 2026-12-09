@@ -1,17 +1,8 @@
-import { ChefHat, ChevronRight, LayoutDashboard, Smartphone, UtensilsCrossed, type LucideIcon } from "lucide-react";
-import Link from "next/link";
-import { Card } from "@/components/ui/card";
-import { cx, focusRing } from "@/components/ui/cx";
+import { UtensilsCrossed } from "lucide-react";
+import { HomeLinks, HomeTagline } from "@/components/home/home-links";
 import { LangToggle } from "@/components/ui/lang-toggle";
-import { Tag } from "@/components/ui/tag";
 
-// Temporary index until the demo landing page lands (plan 6).
-const links: { href: string; title: string; text: string; icon: LucideIcon }[] = [
-  { href: "/demo", title: "Diner app", text: "Scan a table, order and pay on a phone.", icon: Smartphone },
-  { href: "/kitchen", title: "Kitchen", text: "Live tickets from new to served.", icon: ChefHat },
-  { href: "/admin", title: "Admin", text: "Menu, tables, staff and sales.", icon: LayoutDashboard },
-];
-
+// Real mode's home: the staff screens. In demo mode next.config.ts redirects / to /demo.
 export default function Home() {
   return (
     <main className="flex flex-1 flex-col bg-surface">
@@ -24,27 +15,9 @@ export default function Home() {
             <UtensilsCrossed aria-hidden size={30} strokeWidth={2.4} />
           </span>
           <h1 className="text-4xl font-extrabold tracking-tight">AmbatueEat</h1>
-          <p className="text-muted">Order from the table, cook from the screen, run the shop from one place.</p>
-          <Tag tone="brand">Demo build</Tag>
+          <HomeTagline />
         </div>
-        <ul className="flex flex-col gap-3">
-          {links.map(({ href, title, text, icon: Icon }) => (
-            <li key={href}>
-              <Card className="overflow-hidden transition-colors hover:border-ink">
-                <Link href={href} className={cx("flex min-h-11 items-center gap-4 rounded-2xl p-4", focusRing)}>
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-50">
-                    <Icon aria-hidden size={22} />
-                  </span>
-                  <span className="flex flex-1 flex-col">
-                    <span className="font-bold">{title}</span>
-                    <span className="text-sm text-muted">{text}</span>
-                  </span>
-                  <ChevronRight aria-hidden size={20} className="text-muted" />
-                </Link>
-              </Card>
-            </li>
-          ))}
-        </ul>
+        <HomeLinks />
       </div>
     </main>
   );
