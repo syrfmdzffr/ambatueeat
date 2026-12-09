@@ -1,6 +1,5 @@
-import { TabPlaceholder } from "@/components/diner/tab-placeholder";
+import { MenuScreen } from "@/components/diner/menu-screen";
 
-// Placeholder until the screen lands (plan 2, Tasks 7, 8, 10 and 11).
 export default function DinerMenuPage() {
-  return <TabPlaceholder tab="navMenu" />;
+  return <MenuScreen />;
 }

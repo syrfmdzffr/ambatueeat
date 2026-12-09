@@ -57,6 +57,9 @@ export const en = {
   noResults: "No dishes match \"{q}\"",
   cartSummary: "View cart · {n} items",
   cartEmpty: "The cart is empty. Add dishes from the menu.",
+  categories: "Categories",
+  addItem: "Add {item}",
+  quantityOf: "Quantity of {item}",
 
   // Cart and checkout
   remarksPlaceholder: "Remarks, e.g. less spicy",
@@ -167,6 +170,9 @@ export const bm: Record<DictKey, string> = {
   noResults: "Tiada hidangan sepadan dengan \"{q}\"",
   cartSummary: "Lihat troli · {n} item",
   cartEmpty: "Troli kosong. Tambah hidangan dari menu.",
+  categories: "Kategori",
+  addItem: "Tambah {item}",
+  quantityOf: "Kuantiti {item}",
 
   remarksPlaceholder: "Catatan, cth. kurang pedas",
   increase: "Tambah satu {item}",
