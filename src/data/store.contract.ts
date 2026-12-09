@@ -1,0 +1,235 @@
+// Shared behaviour every DataStore must have. Each store's test file calls
+// runStoreContract with a factory that returns a fresh, seeded store.
+// Written against the DataStore interface only, using seed facts:
+// 25 items, 12 tables, RAYA10 usable, MERDEKA20 expired.
+import { describe, expect, it } from "vitest";
+import { calcTotals } from "@/domain/pricing";
+import type { DiningTable } from "@/domain/types";
+import type { DataStore, StoreErrorCode } from "./store";
+
+async function expectStoreError(p: Promise<unknown>, code: StoreErrorCode): Promise<void> {
+  await expect(p).rejects.toMatchObject({ name: "StoreError", code });
+}
+
+const seqOf = (id: string) => Number(id.slice(2));
+
+async function availableTables(store: DataStore): Promise<DiningTable[]> {
+  const tables = (await store.listTables()).filter((t) => t.status === "Available");
+  if (tables.length < 2) throw new Error("contract needs at least two Available tables in the seed");
+  return tables;
+}
+
+/** Opens a session on an Available table with one participant and one line. */
+async function sessionWithCart(store: DataStore, tableIndex = 0) {
+  const table = (await availableTables(store))[tableIndex];
+  const session = await store.openSession(table.id);
+  const p = await store.joinSession(session.id, "Aina");
+  const [item] = await store.listItems();
+  await store.setCartLine(session.id, p.id, item.id, 3);
+  return { table, session, participant: p, item };
+}
+
+export function runStoreContract(name: string, make: () => Promise<DataStore>): void {
+  describe(`DataStore contract: ${name}`, () => {
+    it("lists 25 items, 12 tables and 4 categories", async () => {
+      const store = await make();
+      expect(await store.listItems()).toHaveLength(25);
+      expect(await store.listTables()).toHaveLength(12);
+      expect(await store.listCategories()).toHaveLength(4);
+    });
+
+    it("finds a table by its QR token", async () => {
+      const store = await make();
+      const [table] = await store.listTables();
+      expect(await store.getTableByToken(table.qrToken)).toEqual(table);
+      expect(await store.getTableByToken("no-such-token")).toBeNull();
+    });
+
+    it("openSession twice for the same table returns the same id", async () => {
+      const store = await make();
+      const [table] = await availableTables(store);
+      const a = await store.openSession(table.id);
+      const b = await store.openSession(table.id);
+      expect(b.id).toBe(a.id);
+      expect(a.tableId).toBe(table.id);
+      expect(a.closedAt).toBeNull();
+    });
+
+    it("throws NOT_FOUND for unknown tables, sessions and orders", async () => {
+      const store = await make();
+      await expectStoreError(store.openSession("no-such-table"), "NOT_FOUND");
+      await expectStoreError(store.getSession("no-such-session"), "NOT_FOUND");
+      await expectStoreError(store.joinSession("no-such-session", "X"), "NOT_FOUND");
+      await expectStoreError(store.markOrderPaid("A-99999"), "NOT_FOUND");
+      await expectStoreError(store.updateOrderStatus("A-99999", "Cooking"), "NOT_FOUND");
+      expect(await store.getOrder("A-99999")).toBeNull();
+    });
+
+    it("two participants can add lines and getSession shows both", async () => {
+      const store = await make();
+      const [table] = await availableTables(store);
+      const session = await store.openSession(table.id);
+      const aina = await store.joinSession(session.id, "Aina");
+      const nabil = await store.joinSession(session.id, "Nabil");
+      const [first, second] = await store.listItems();
+      await store.setCartLine(session.id, aina.id, first.id, 1, "Kurang pedas");
+      await store.setCartLine(session.id, nabil.id, second.id, 2);
+
+      const view = await store.getSession(session.id);
+      expect(view.session.id).toBe(session.id);
+      expect(view.participants.map((p) => p.displayName).sort()).toEqual(["Aina", "Nabil"]);
+      expect(view.lines).toHaveLength(2);
+      expect(view.lines).toContainEqual({
+        sessionId: session.id,
+        participantId: aina.id,
+        itemId: first.id,
+        qty: 1,
+        remarks: "Kurang pedas",
+      });
+      expect(view.lines).toContainEqual({
+        sessionId: session.id,
+        participantId: nabil.id,
+        itemId: second.id,
+        qty: 2,
+        remarks: "",
+      });
+    });
+
+    it("setCartLine with qty 0 removes the line", async () => {
+      const store = await make();
+      const { session, participant, item } = await sessionWithCart(store);
+      await store.setCartLine(session.id, participant.id, item.id, 5);
+      let view = await store.getSession(session.id);
+      expect(view.lines).toHaveLength(1);
+      expect(view.lines[0].qty).toBe(5);
+
+      await store.setCartLine(session.id, participant.id, item.id, 0);
+      view = await store.getSession(session.id);
+      expect(view.lines).toEqual([]);
+    });
+
+    it("createOrder on an empty cart throws EMPTY_CART", async () => {
+      const store = await make();
+      const [table] = await availableTables(store);
+      const session = await store.openSession(table.id);
+      await expectStoreError(store.createOrder(session.id), "EMPTY_CART");
+    });
+
+    it("createOrder makes a PendingPayment order with the next id and clears the cart", async () => {
+      const store = await make();
+      const maxSeq = Math.max(...(await store.listOrders()).map((o) => seqOf(o.id)));
+      const { table, session, participant, item } = await sessionWithCart(store);
+
+      const order = await store.createOrder(session.id);
+      expect(order.id).toMatch(/^A-\d{3,}$/);
+      expect(seqOf(order.id)).toBe(maxSeq + 1);
+      expect(order.status).toBe("PendingPayment");
+      expect(order.tableId).toBe(table.id);
+      expect(order.sessionId).toBe(session.id);
+      expect(order.promoId).toBeNull();
+      expect(order.paidAt).toBeNull();
+      expect(order.items).toEqual([
+        { itemId: item.id, participantId: participant.id, qty: 3, unitPriceSen: item.priceSen, remarks: "" },
+      ]);
+      expect(order).toMatchObject(calcTotals([{ qty: 3, unitPriceSen: item.priceSen }], null));
+      expect((await store.getSession(session.id)).lines).toEqual([]);
+      expect(await store.getOrder(order.id)).toEqual(order);
+    });
+
+    it("createOrder with 'raya10' applies 10%, and 'MERDEKA20' throws PROMO_INVALID", async () => {
+      const store = await make();
+      expect((await store.findPromo("raya10"))?.code).toBe("RAYA10");
+      expect(await store.findPromo("nope")).toBeNull();
+
+      const expired = await sessionWithCart(store, 1);
+      await expectStoreError(store.createOrder(expired.session.id, "MERDEKA20"), "PROMO_INVALID");
+      await expectStoreError(store.createOrder(expired.session.id, "NOPE"), "PROMO_INVALID");
+      // A refused promo leaves the cart alone.
+      expect((await store.getSession(expired.session.id)).lines).toHaveLength(1);
+
+      const { session, item } = await sessionWithCart(store, 0);
+      const order = await store.createOrder(session.id, "raya10");
+      const promo = await store.findPromo("RAYA10");
+      expect(order.promoId).toBe(promo?.id);
+      const expected = calcTotals([{ qty: 3, unitPriceSen: item.priceSen }], 10);
+      expect(order).toMatchObject(expected);
+      expect(order.discountSen).toBe(Math.round((3 * item.priceSen * 10) / 100));
+    });
+
+    it("createOrder then markOrderPaid gives New and the table becomes Occupied", async () => {
+      const store = await make();
+      const { table, session } = await sessionWithCart(store);
+      const created = await store.createOrder(session.id);
+      const paid = await store.markOrderPaid(created.id);
+      expect(paid.status).toBe("New");
+      expect(paid.paidAt).not.toBeNull();
+      expect(await store.getOrder(created.id)).toEqual(paid);
+      const after = (await store.listTables()).find((t) => t.id === table.id);
+      expect(after?.status).toBe("Occupied");
+      await expectStoreError(store.markOrderPaid(created.id), "BAD_TRANSITION");
+    });
+
+    it("rejects invalid transition", async () => {
+      const store = await make();
+      const { session } = await sessionWithCart(store);
+      const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+      await expectStoreError(store.updateOrderStatus(order.id, "Ready"), "BAD_TRANSITION");
+      expect(await store.getOrder(order.id)).toEqual(order);
+    });
+
+    it("New -> Cooking -> Ready -> Served frees the table, once", async () => {
+      const store = await make();
+      const { table, session } = await sessionWithCart(store);
+      const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+
+      const cooking = await store.updateOrderStatus(order.id, "Cooking");
+      expect(cooking.status).toBe("Cooking");
+      expect(cooking.cookingAt).not.toBeNull();
+      const ready = await store.updateOrderStatus(order.id, "Ready");
+      expect(ready.readyAt).not.toBeNull();
+      const served = await store.updateOrderStatus(order.id, "Served");
+      expect(served.status).toBe("Served");
+      expect(served.servedAt).not.toBeNull();
+
+      const tableStatus = async () => (await store.listTables()).find((t) => t.id === table.id)?.status;
+      expect(await tableStatus()).toBe("Available");
+      expect((await store.getSession(session.id)).session.closedAt).not.toBeNull();
+
+      await expectStoreError(store.updateOrderStatus(order.id, "Served"), "BAD_TRANSITION");
+      expect(await tableStatus()).toBe("Available");
+      expect(await store.getOrder(order.id)).toEqual(served);
+
+      // The next scan starts a fresh session.
+      const next = await store.openSession(table.id);
+      expect(next.id).not.toBe(session.id);
+    });
+
+    it("listOrders filters by status, newest first", async () => {
+      const store = await make();
+      const a = await sessionWithCart(store, 0);
+      const first = await store.markOrderPaid((await store.createOrder(a.session.id)).id);
+      const b = await sessionWithCart(store, 1);
+      const second = await store.markOrderPaid((await store.createOrder(b.session.id)).id);
+      const pending = await store.createOrder((await sessionWithCart(store, 2)).session.id);
+
+      const fresh = await store.listOrders({ statuses: ["New"] });
+      expect(fresh.length).toBeGreaterThanOrEqual(2);
+      for (const o of fresh) expect(o.status).toBe("New");
+      const ids = fresh.map((o) => o.id);
+      expect(ids).toContain(first.id);
+      expect(ids).toContain(second.id);
+      expect(ids).not.toContain(pending.id);
+      for (let i = 1; i < fresh.length; i++) {
+        expect(Date.parse(fresh[i - 1].createdAt)).toBeGreaterThanOrEqual(Date.parse(fresh[i].createdAt));
+      }
+
+      const all = await store.listOrders();
+      for (let i = 1; i < all.length; i++) {
+        expect(Date.parse(all[i - 1].createdAt)).toBeGreaterThanOrEqual(Date.parse(all[i].createdAt));
+      }
+      const since = await store.listOrders({ since: first.createdAt });
+      for (const o of since) expect(Date.parse(o.createdAt)).toBeGreaterThanOrEqual(Date.parse(first.createdAt));
+      expect(since.map((o) => o.id)).toEqual(expect.arrayContaining([first.id, second.id, pending.id]));
+    });
+  });
+}

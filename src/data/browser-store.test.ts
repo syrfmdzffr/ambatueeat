@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import { BrowserStore, STORAGE_KEY } from "./browser-store";
+import { buildSeed } from "./seed";
+import { runStoreContract } from "./store.contract";
+
+const fixedNow = () => new Date("2026-12-09T06:00:00.000Z"); // 2pm in Kuala Lumpur
+
+class MemoryStorage implements Storage {
+  private data = new Map<string, string>();
+  get length() {
+    return this.data.size;
+  }
+  clear() {
+    this.data.clear();
+  }
+  getItem(key: string) {
+    return this.data.get(key) ?? null;
+  }
+  key(i: number) {
+    return [...this.data.keys()][i] ?? null;
+  }
+  removeItem(key: string) {
+    this.data.delete(key);
+  }
+  setItem(key: string, value: string) {
+    this.data.set(key, String(value));
+  }
+}
+
+runStoreContract("BrowserStore", async () => new BrowserStore({ storage: new MemoryStorage(), now: fixedNow }));
+
+async function placePaidOrder(store: BrowserStore) {
+  const table = (await store.listTables()).find((t) => t.status === "Available");
+  if (!table) throw new Error("no Available table");
+  const session = await store.openSession(table.id);
+  const p = await store.joinSession(session.id, "Aina");
+  const [item] = await store.listItems();
+  await store.setCartLine(session.id, p.id, item.id, 2);
+  return store.markOrderPaid((await store.createOrder(session.id)).id);
+}
+
+describe("BrowserStore", () => {
+  it("persists across instances", async () => {
+    const storage = new MemoryStorage();
+    const a = new BrowserStore({ storage, now: fixedNow });
+    const order = await placePaidOrder(a);
+
+    const b = new BrowserStore({ storage, now: fixedNow });
+    expect(await b.getOrder(order.id)).toEqual(order);
+    expect(await b.listOrders()).toEqual(await a.listOrders());
+    const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
+    expect(raw.version).toBe(1);
+  });
+
+  it("sees writes made by another instance on the same storage", async () => {
+    const storage = new MemoryStorage();
+    const a = new BrowserStore({ storage, now: fixedNow });
+    const b = new BrowserStore({ storage, now: fixedNow });
+    await a.listOrders();
+    const order = await placePaidOrder(b);
+    expect(await a.getOrder(order.id)).toEqual(order);
+  });
+
+  it.each(["{not json", '{"version":0}', '{"version":1}', "null", "[]"])(
+    "recovers from corrupt storage: %s",
+    async (raw) => {
+      const storage = new MemoryStorage();
+      storage.setItem(STORAGE_KEY, raw);
+      const store = new BrowserStore({ storage, now: fixedNow });
+      const seed = buildSeed(fixedNow());
+      expect(await store.listItems()).toEqual(seed.items);
+      expect(await store.listOrders()).toHaveLength(seed.orders.length);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(1);
+    },
+  );
+
+  it("reset restores seed", async () => {
+    const storage = new MemoryStorage();
+    const store = new BrowserStore({ storage, now: fixedNow });
+    const seed = buildSeed(fixedNow());
+    const order = await placePaidOrder(store);
+    expect(await store.listOrders()).toHaveLength(seed.orders.length + 1);
+
+    store.reset();
+    expect(await store.getOrder(order.id)).toBeNull();
+    expect(await store.listOrders()).toHaveLength(seed.orders.length);
+    expect(await store.listTables()).toEqual(seed.tables);
+    const again = new BrowserStore({ storage, now: fixedNow });
+    expect(await again.getOrder(order.id)).toBeNull();
+  });
+
+  it("works with storage null", async () => {
+    const store = new BrowserStore({ storage: null, now: fixedNow });
+    const order = await placePaidOrder(store);
+    expect((await store.getOrder(order.id))?.status).toBe("New");
+  });
+
+  it("keeps working when storage writes throw", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    const store = new BrowserStore({ storage, now: fixedNow });
+    const order = await placePaidOrder(store);
+    expect((await store.getOrder(order.id))?.status).toBe("New");
+  });
+
+  it("does not leak internal state through returned objects", async () => {
+    const store = new BrowserStore({ storage: null, now: fixedNow });
+    const [table] = await store.listTables();
+    table.status = "Occupied";
+    table.name = "Hacked";
+    expect((await store.listTables())[0].name).toBe("Table 1");
+  });
+
+  it("breaks createdAt ties by order sequence, newest first", async () => {
+    const store = new BrowserStore({ storage: null, now: fixedNow });
+    const first = await placePaidOrder(store);
+    const second = await placePaidOrder(store);
+    const ids = (await store.listOrders({ statuses: ["New"] })).map((o) => o.id);
+    expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
+  });
+});
