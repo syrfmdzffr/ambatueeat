@@ -85,6 +85,11 @@ describe("kitchen copy", () => {
     expect(tf("overTarget", "en", { min: 12 })).toBe("Over the 12 min target");
   });
 
+  it("BM uses the imperative 'batalkan' and 'kekalkan' (simpan means save)", () => {
+    expect(bm.cancelOrder).toBe("Batalkan pesanan");
+    expect(bm.keepOrder).toBe("Kekalkan pesanan");
+  });
+
   it("columnCount is singular for one order in EN; BM has no plural", () => {
     expect(columnCount(1, "en")).toBe("1 order");
     expect(columnCount(3, "en")).toBe("3 orders");

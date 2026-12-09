@@ -298,11 +298,11 @@ export const bm: Record<DictKey, string> = {
   timerWaiting: "Menunggu {time}",
   nearTarget: "Hampir sasaran {min} min",
   overTarget: "Melebihi sasaran {min} min",
-  cancelOrder: "Batal pesanan",
+  cancelOrder: "Batalkan pesanan",
   cancelTitle: "Batalkan pesanan {id} untuk {table}?",
   cancelBody: "Pelanggan sudah membayar. Selesaikan bayaran balik di kaunter.",
   cancelConfirm: "Ya, batalkan pesanan",
-  keepOrder: "Simpan pesanan",
+  keepOrder: "Kekalkan pesanan",
   newOrderAnnounce: "Pesanan baharu {id} untuk {table}",
   dismiss: "Tutup",
 };
