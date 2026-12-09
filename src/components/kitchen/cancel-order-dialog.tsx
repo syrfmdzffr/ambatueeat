@@ -1,5 +1,5 @@
 "use client";
-// Asks before cancelling a New order. A modal <dialog> like MockPaySheet: the rest of the page is
+// Asks before cancelling a New (or, from live orders, PendingPayment) order. A modal <dialog> like MockPaySheet: the rest of the page is
 // inert while it is open, focus starts on "Keep order", Escape keeps the order, and focus goes back
 // to the opener. No reason field: one that is not stored would mislead staff.
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -11,12 +11,14 @@ export interface CancelOrderDialogProps {
   order: Order;
   tableName: string;
   lang: Lang;
+  /** Replaces the default "already paid, refund at the counter" wording (live orders, PendingPayment). */
+  body?: string;
   /** Cancels; the dialog shows busy until it settles. */
   onConfirm(): Promise<void>;
   onKeep(): void;
 }
 
-export function CancelOrderDialog({ order, tableName, lang, onConfirm, onKeep }: CancelOrderDialogProps) {
+export function CancelOrderDialog({ order, tableName, lang, body, onConfirm, onKeep }: CancelOrderDialogProps) {
   const titleId = useId();
   const bodyId = useId();
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ export function CancelOrderDialog({ order, tableName, lang, onConfirm, onKeep }:
         {tf("cancelTitle", lang, { id: order.id, table: tableName })}
       </h2>
       <p id={bodyId} className="text-sm text-muted">
-        {t("cancelBody", lang)}
+        {body ?? t("cancelBody", lang)}
       </p>
       <div className="flex flex-col-reverse gap-2 sm:flex-row">
         <Button ref={keepRef} variant="outline" className="flex-1" disabled={busy} onClick={onKeep}>

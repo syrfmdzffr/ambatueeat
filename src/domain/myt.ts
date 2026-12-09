@@ -38,3 +38,13 @@ export function mytRange(fromYmd: string, toYmd: string): { since: string; until
   if ((until - from) / DAY_MS > MAX_RANGE_DAYS) return null;
   return { since: new Date(from).toISOString(), until: new Date(until).toISOString() };
 }
+
+/** The Malaysia calendar date of `iso` for display: "9 Dec 2026" (BM: "9 Dis 2026"). */
+export function formatMytDate(iso: string, lang: "en" | "bm"): string {
+  return new Intl.DateTimeFormat(lang === "bm" ? "ms-MY" : "en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(iso));
+}

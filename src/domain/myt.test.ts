@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mytRange, mytYmd, mytYmdStart } from "./myt";
+import { formatMytDate, mytRange, mytYmd, mytYmdStart } from "./myt";
 
 describe("Malaysia dates", () => {
   it("mytYmd names the Malaysia day", () => {
@@ -26,5 +26,14 @@ describe("Malaysia dates", () => {
     expect(mytRange("2025-01-01", "2026-01-02")).toBeNull(); // 367 days
     expect(mytRange("2025-01-01", "2026-01-01")).not.toBeNull(); // 366 days
     expect(mytRange("bad", "2026-12-01")).toBeNull();
+  });
+});
+
+describe("formatMytDate", () => {
+  it("shows the Malaysia day, not the device's", () => {
+    // 16:30 UTC on 8 Dec is 00:30 on 9 Dec in Kuala Lumpur.
+    expect(formatMytDate("2026-12-08T16:30:00.000Z", "en")).toBe("9 Dec 2026");
+    expect(formatMytDate("2026-12-08T15:30:00.000Z", "en")).toBe("8 Dec 2026");
+    expect(formatMytDate("2026-12-08T16:30:00.000Z", "bm")).toMatch(/^9 Dis 2026$/);
   });
 });

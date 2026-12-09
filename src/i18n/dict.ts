@@ -1,4 +1,4 @@
-import type { DiningTable, Lang, Role } from "@/domain/types";
+import type { DiningTable, Lang, OrderStatus, Role } from "@/domain/types";
 
 export type { Lang };
 
@@ -353,6 +353,42 @@ export const en = {
   staffDemoNote: "Demo mode has no sign-in, so there are no passwords.",
   deleteStaffBody: "They can no longer sign in. Past orders are not affected.",
   noStaff: "No staff yet.",
+  // ---- Admin: live orders, history and invoices (plan 4) ----
+  statusCancelled: "Cancelled",
+  sharesPaid: "{paid} of {n} paid",
+  invoice: "Invoice",
+  invoiceFor: "Invoice {id}",
+  cancelBodyPending: "Diners may have paid part of the bill; check the invoice for refunds.",
+  pagination: "Pages",
+  orderAge: "Age",
+  fieldStatus: "Status",
+  statusAll: "All",
+  apply: "Apply",
+  historyFilters: "Filters",
+  colOrder: "Order",
+  colDateTime: "Date & time",
+  colTotal: "Total",
+  colRefund: "Refund",
+  refundNeededShort: "Refund needed · {amount}",
+  noOrdersMatch: "No orders match.",
+  previous: "Previous",
+  next: "Next",
+  pagerRange: "{from}–{to} of {total}",
+  colQty: "Qty",
+  colItem: "Item",
+  colUnitPrice: "Unit price",
+  colAmount: "Amount",
+  addedBy: "Added by {name}",
+  discountPromo: "Discount {code} · {percent}%",
+  payments: "Payments",
+  paidInFullAt: "Paid in full at {time}",
+  unpaid: "Unpaid",
+  refundBanner: "Refund needed: {amount} was paid before this order was cancelled.",
+  printInvoice: "Print invoice",
+  orderNotFound: "Order not found",
+  orderNotFoundBody: "No order has this id.",
+  backToHistory: "Back to order history",
+  unknownDiner: "Diner",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -689,6 +725,41 @@ export const bm: Record<DictKey, string> = {
   staffDemoNote: "Mod demo tiada log masuk, jadi tiada kata laluan.",
   deleteStaffBody: "Mereka tidak lagi boleh log masuk. Pesanan lepas tidak terjejas.",
   noStaff: "Belum ada staf.",
+  statusCancelled: "Dibatalkan",
+  sharesPaid: "{paid} daripada {n} sudah bayar",
+  invoice: "Invois",
+  invoiceFor: "Invois {id}",
+  cancelBodyPending: "Pelanggan mungkin sudah membayar sebahagian bil; semak invois untuk bayaran balik.",
+  pagination: "Halaman",
+  orderAge: "Umur",
+  fieldStatus: "Status",
+  statusAll: "Semua",
+  apply: "Guna",
+  historyFilters: "Penapis",
+  colOrder: "Pesanan",
+  colDateTime: "Tarikh & masa",
+  colTotal: "Jumlah",
+  colRefund: "Bayaran balik",
+  refundNeededShort: "Perlu bayar balik · {amount}",
+  noOrdersMatch: "Tiada pesanan sepadan.",
+  previous: "Sebelumnya",
+  next: "Seterusnya",
+  pagerRange: "{from}–{to} daripada {total}",
+  colQty: "Kuantiti",
+  colItem: "Item",
+  colUnitPrice: "Harga seunit",
+  colAmount: "Amaun",
+  addedBy: "Ditambah oleh {name}",
+  discountPromo: "Diskaun {code} · {percent}%",
+  payments: "Pembayaran",
+  paidInFullAt: "Dibayar penuh pada {time}",
+  unpaid: "Belum dibayar",
+  refundBanner: "Perlu bayar balik: {amount} telah dibayar sebelum pesanan ini dibatalkan.",
+  printInvoice: "Cetak invois",
+  orderNotFound: "Pesanan tidak dijumpai",
+  orderNotFoundBody: "Tiada pesanan dengan ID ini.",
+  backToHistory: "Kembali ke sejarah pesanan",
+  unknownDiner: "Pelanggan",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
@@ -744,6 +815,20 @@ const allergenKeys: Record<string, DictKey> = {
 export function allergenLabel(id: string, lang: Lang): string {
   const key = allergenKeys[id];
   return key ? t(key, lang) : id;
+}
+
+const statusKeys: Record<OrderStatus, DictKey> = {
+  PendingPayment: "awaitingPayment",
+  New: "statusNew",
+  Cooking: "statusCooking",
+  Ready: "statusReady",
+  Served: "statusServed",
+  Cancelled: "statusCancelled",
+};
+
+/** An order status as text ("Waiting for payment", "Cancelled"); never shown by colour alone. */
+export function orderStatusLabel(status: OrderStatus, lang: Lang): string {
+  return t(statusKeys[status], lang);
 }
 
 const roleKeys: Record<Role, DictKey> = { Owner: "roleOwner", FullTime: "roleFullTime", PartTime: "rolePartTime" };
