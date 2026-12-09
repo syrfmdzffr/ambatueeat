@@ -3,6 +3,7 @@
 // real /api route handlers in-process, backed by a PrismaStore on a temp SQLite copy.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDatabases } from "@/test/sqlite-db";
+import { TEST_SESSION_SECRET, staffCookie } from "@/test/staff-cookie";
 import type { DataStore } from "./store";
 
 const server = vi.hoisted(() => ({ store: null as DataStore | null, calls: 0 }));
@@ -55,9 +56,14 @@ const routes: [RegExp, RouteModule][] = [
   [/^\/api\/bill-shares\/([^/]+)\/pay$/, billSharePayRoute],
 ];
 
-/** A fetch that dispatches to the route handlers like the Next.js router would. */
+/**
+ * A fetch that dispatches to the route handlers like the Next.js router would. Every request
+ * carries the Owner's session cookie, as the browser would once signed in.
+ */
 async function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const req = new Request(new URL(String(input), "http://localhost"), init);
+  const headers = new Headers(init?.headers);
+  if (!headers.has("cookie")) headers.set("cookie", staffCookie("emp-asyraf"));
+  const req = new Request(new URL(String(input), "http://localhost"), { ...init, headers });
   const { pathname } = new URL(req.url);
   for (const [pattern, mod] of routes) {
     const m = pattern.exec(pathname);
@@ -78,6 +84,7 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
   vi.stubEnv("DATABASE_URL", "file:./unused-by-tests.db");
   vi.stubEnv("PAYMENT_PROVIDER", undefined);
+  vi.stubEnv("SESSION_SECRET", TEST_SESSION_SECRET);
   vi.stubGlobal("fetch", vi.fn(routeFetch));
   server.calls = 0;
 });

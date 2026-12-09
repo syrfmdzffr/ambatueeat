@@ -46,3 +46,20 @@ export function clientPaymentKind(): PaymentProvider {
   if (built === "mock" || built === "toyyibpay") return built;
   return isDemoMode() ? "mock" : paymentProviderFromEnv(process.env);
 }
+
+/** Shortest SESSION_SECRET accepted. Anything shorter turns staff sign-in off (fail closed). */
+export const MIN_SESSION_SECRET = 32;
+
+/**
+ * The staff session signing secret: SESSION_SECRET trimmed, or null when it is missing or shorter
+ * than MIN_SESSION_SECRET. There is no fallback secret: null means real mode refuses every staff request.
+ */
+export function sessionSecretFromEnv(env: Record<string, string | undefined>): string | null {
+  const secret = (env.SESSION_SECRET ?? "").trim();
+  return secret.length >= MIN_SESSION_SECRET ? secret : null;
+}
+
+/** Server-only. The staff session secret from SESSION_SECRET (see sessionSecretFromEnv). */
+export function sessionSecret(): string | null {
+  return sessionSecretFromEnv(process.env);
+}

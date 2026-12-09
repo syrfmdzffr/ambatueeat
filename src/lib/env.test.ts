@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clientPaymentKind, isDemoMode, paymentProvider, paymentProviderFromEnv } from "./env";
+import {
+  MIN_SESSION_SECRET,
+  clientPaymentKind,
+  isDemoMode,
+  paymentProvider,
+  paymentProviderFromEnv,
+  sessionSecretFromEnv,
+} from "./env";
 
 describe("isDemoMode", () => {
   beforeEach(() => {
@@ -97,5 +104,16 @@ describe("clientPaymentKind", () => {
     vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", "false");
     vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
     expect(clientPaymentKind()).toBe("toyyibpay");
+  });
+});
+
+describe("sessionSecretFromEnv", () => {
+  it("needs at least 32 characters after trimming", () => {
+    expect(sessionSecretFromEnv({})).toBeNull();
+    expect(sessionSecretFromEnv({ SESSION_SECRET: "" })).toBeNull();
+    expect(sessionSecretFromEnv({ SESSION_SECRET: "x".repeat(31) })).toBeNull();
+    expect(sessionSecretFromEnv({ SESSION_SECRET: ` ${"x".repeat(31)} ` })).toBeNull();
+    expect(sessionSecretFromEnv({ SESSION_SECRET: "x".repeat(MIN_SESSION_SECRET) })).toBe("x".repeat(32));
+    expect(sessionSecretFromEnv({ SESSION_SECRET: ` ${"y".repeat(40)}\n` })).toBe("y".repeat(40));
   });
 });
