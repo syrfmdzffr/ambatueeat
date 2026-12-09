@@ -4,7 +4,7 @@
 // pathname wait inside <Suspense>, so a dynamic route (/admin/menu/[itemId]) still prerenders the
 // frame and the page itself.
 import { usePathname } from "next/navigation";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStaff } from "@/components/staff/staff-context";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Sidebar } from "@/components/ui/sidebar";
@@ -40,9 +40,38 @@ function SidebarFallback() {
   return <div aria-hidden className="h-dvh w-60 border-r border-line bg-bg" />;
 }
 
+/** Room left above a field scrolled into view (focus, a failed save), below the sticky bar. */
+const SCROLL_GAP_PX = 8;
+
+/**
+ * While the top bar is sticky (lg and up), keeps the page's scroll-padding-top at its height, so a
+ * field that gets focus scrolls into view below the bar instead of under it. The bar's height
+ * changes when it wraps, so it is measured, not assumed.
+ */
+function useStickyScrollPadding(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const bar = ref.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const update = () => {
+      const sticky = window.getComputedStyle(bar).position === "sticky";
+      root.style.scrollPaddingTop = sticky ? `${Math.ceil(bar.getBoundingClientRect().height) + SCROLL_GAP_PX}px` : "";
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    update();
+    return () => {
+      observer.disconnect();
+      root.style.scrollPaddingTop = "";
+    };
+  }, [ref]);
+}
+
 export function AdminShell({ children }: { children: ReactNode }) {
   const [lang] = useLang();
   const [extra] = useState(createBreadcrumbExtraStore);
+  const topBar = useRef<HTMLDivElement>(null);
+  useStickyScrollPadding(topBar);
   return (
     <BreadcrumbExtraContext.Provider value={extra}>
       <div className="flex flex-1 bg-surface">
@@ -61,7 +90,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </Suspense>
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="sticky top-0 z-10 print:hidden">
+          {/* Sticky from lg only: on a phone the bar wraps to three rows and would cover the page. */}
+          <div ref={topBar} className="z-10 lg:sticky lg:top-0 print:hidden">
             <Suspense fallback={<AdminTopBarFallback />}>
               <AdminTopBar />
             </Suspense>

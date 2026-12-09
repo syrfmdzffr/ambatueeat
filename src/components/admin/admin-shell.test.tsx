@@ -159,6 +159,44 @@ describe("AdminShell", () => {
     expect(screen.getByText("Sales insights arrive with the dashboard (plan 5).")).toBeInTheDocument();
   });
 
+  it("the top bar sticks only on wide screens, and focused fields scroll clear of it", () => {
+    const wrapper = () => screen.getByRole("banner").parentElement!;
+    // jsdom has no layout: report the wrapper as a 100px sticky bar, as the lg: classes make it.
+    const observers: ResizeObserverCallback[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const realStyle = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) =>
+      el.querySelector(":scope > header") ? ({ position: "sticky" } as CSSStyleDeclaration) : realStyle(el, pseudo),
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 100 } as DOMRect);
+    try {
+      const { unmount } = renderAdmin(<p>Page</p>, { withShell: true });
+      // On a phone the bar wraps to three rows: it scrolls away instead of covering the screen.
+      expect(wrapper().className.split(/\s+/)).not.toContain("sticky");
+      expect(wrapper().className.split(/\s+/)).toContain("lg:sticky");
+      expect(document.documentElement.style.scrollPaddingTop).toBe("108px");
+      unmount();
+      expect(document.documentElement.style.scrollPaddingTop).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("the search box gets its own row on a phone", () => {
+    renderAdmin(<p>Page</p>, { withShell: true });
+    expect(screen.getByRole("search").className.split(/\s+/)).toContain("basis-full");
+  });
+
   it("the shell is hidden when printing", () => {
     renderAdmin(<p>Page</p>, { withShell: true });
     expect(adminNav().closest(".print\\:hidden")).not.toBeNull();

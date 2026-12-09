@@ -143,7 +143,7 @@ function SearchBox({ lang }: { lang: Lang }) {
   }
 
   return (
-    <form role="search" onSubmit={submit} className="min-w-0 flex-1 sm:flex-none">
+    <form role="search" onSubmit={submit} className="min-w-0 basis-full sm:basis-auto">
       <label
         htmlFor={inputId}
         className="flex min-h-11 items-center gap-2 rounded-[10px] border border-line bg-bg px-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink sm:w-60"
