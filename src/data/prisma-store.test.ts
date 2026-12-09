@@ -33,19 +33,30 @@ runStoreContract(
 
 describe("PrismaStore", () => {
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {
+    // The seed's order count depends on `now` (orders served after it, or older than 30 days, are
+    // left out), so both seeds use one fixed instant. The template's wall-clock seed would not do:
+    // an order can cross `now` between the two seeds.
+    const now = new Date("2026-12-09T11:00:00.000Z");
     const prisma = freshClient();
-    const store = new PrismaStore(prisma);
+    await seedDatabase(prisma, now);
+    const store = new PrismaStore(prisma, { now: () => now });
+    const seeded = await store.listOrders();
     const table = (await store.listTables()).find((t) => t.status === "Available")!;
     const session = await store.openSession(table.id);
     const p = await store.joinSession(session.id, "Aina");
     const [item] = await store.listItems();
     await store.setCartLine(session.id, p.id, item.id, 1);
-    const before = (await store.listOrders()).length;
-    await store.createOrder(session.id);
+    const first = await store.createOrder(session.id);
 
-    await seedDatabase(prisma, new Date());
-    expect(await store.listOrders()).toHaveLength(before);
+    await seedDatabase(prisma, now);
+    expect((await store.listOrders()).map((o) => o.id)).toEqual(seeded.map((o) => o.id));
     await expect(store.getSession(session.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // The sequence restarts right after the seeded orders, so the next order gets the same id again.
+    const again = await store.openSession(table.id);
+    const q = await store.joinSession(again.id, "Aina");
+    await store.setCartLine(again.id, q.id, item.id, 1);
+    expect((await store.createOrder(again.id)).id).toBe(first.id);
   });
 
   it("sorts A-1000 after A-999 when created at the same moment", async () => {
