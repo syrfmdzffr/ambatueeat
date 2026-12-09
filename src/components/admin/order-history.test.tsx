@@ -108,5 +108,7 @@ describe("OrderHistory", () => {
     await setup();
     const link = within(bodyRows()[0]).getByRole("link");
     expect(link).toHaveAttribute("href", `/admin/history/${link.textContent}`);
+    // A 44px target, like every other control (the text alone is 18px tall).
+    expect(link.className.split(/\s+/)).toContain("min-h-11");
   });
 });

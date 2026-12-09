@@ -225,7 +225,7 @@ export function OrderHistory({ now = systemNow }: { now?: () => Date }) {
                       <th scope="row" className={cx(cell, "text-left")}>
                         <Link
                           href={`/admin/history/${o.id}`}
-                          className={cx("rounded font-bold underline underline-offset-2", focusRing)}
+                          className={cx("inline-flex min-h-11 items-center rounded font-bold underline underline-offset-2", focusRing)}
                         >
                           {o.id}
                         </Link>

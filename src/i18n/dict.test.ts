@@ -14,6 +14,11 @@ describe("dict", () => {
     }
     expect(Object.keys(bm).sort()).toEqual(Object.keys(en).sort());
   });
+
+  it("never shows diners or staff the build plan's internal numbering", () => {
+    for (const [lang, dict] of [["en", en], ["bm", bm]] as const)
+      for (const [key, text] of Object.entries(dict)) expect(text, `${lang}.${key}`).not.toMatch(/\b(plan|pelan) \d/i);
+  });
 });
 
 describe("tf", () => {

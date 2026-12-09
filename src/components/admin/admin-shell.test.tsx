@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderAdmin } from "@/test/render-admin";
 import { AdminHome } from "./admin-home";
 import { useBreadcrumbExtra } from "./admin-top-bar";
+import { metadata as adminHomeMetadata } from "@/app/admin/page";
 
 const nav = vi.hoisted(() => ({
   pathname: "/admin/menu",
@@ -156,7 +157,7 @@ describe("AdminShell", () => {
     ]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("href", href);
     }
-    expect(screen.getByText("Sales insights arrive with the dashboard (plan 5).")).toBeInTheDocument();
+    expect(screen.getByText("Sales charts and insights are coming soon.")).toBeInTheDocument();
   });
 
   it("the top bar sticks only on wide screens, and focused fields scroll clear of it", () => {
@@ -192,9 +193,22 @@ describe("AdminShell", () => {
     }
   });
 
+  it("breadcrumb links are 44px targets", () => {
+    nav.pathname = "/admin/menu/new";
+    renderAdmin(<p>Page</p>, { withShell: true });
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("link");
+    expect(crumbs.length).toBeGreaterThan(0);
+    for (const link of crumbs) expect(link.className.split(/\s+/)).toContain("min-h-11");
+  });
+
   it("the search box gets its own row on a phone", () => {
     renderAdmin(<p>Page</p>, { withShell: true });
     expect(screen.getByRole("search").className.split(/\s+/)).toContain("basis-full");
+  });
+
+  it("/admin's tab title has the same suffix as the other admin pages", () => {
+    // The layout's title template does not reach a page in the layout's own segment.
+    expect(adminHomeMetadata.title).toBe("Dashboard · Admin · AmbatueEat");
   });
 
   it("the shell is hidden when printing", () => {

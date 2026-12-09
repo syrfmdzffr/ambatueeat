@@ -112,7 +112,10 @@ function Breadcrumb({ lang }: { lang: Lang }) {
               className="flex items-center gap-1.5 not-first:before:content-['/'_/_''] before:select-none"
             >
               {c.href ? (
-                <Link href={c.href} className={cx("rounded underline-offset-2 hover:underline", focusRing)}>
+                <Link
+                  href={c.href}
+                  className={cx("inline-flex min-h-11 items-center rounded underline-offset-2 hover:underline", focusRing)}
+                >
                   {c.label}
                 </Link>
               ) : (
