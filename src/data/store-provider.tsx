@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { createBrowserBus } from "@/realtime/browser-bus";
 import type { EventBus } from "@/realtime/events";
 import { createSseBus } from "@/realtime/sse-bus";
-import { BrowserStore } from "./browser-store";
+import { BrowserStore, STORAGE_KEY } from "./browser-store";
 import { HttpStore } from "./http-store";
 import type { DataStore } from "./store";
 
@@ -42,7 +42,7 @@ function lazyBrowserStore(make: () => BrowserStore): BrowserStore {
 
 function createStoreContext(demo: boolean): OwnedStoreContext {
   if (demo) {
-    const bus = createBrowserBus();
+    const bus = createBrowserBus("ambatueeat", { storageKey: STORAGE_KEY });
     return { store: lazyBrowserStore(() => new BrowserStore({ bus })), bus, close: () => bus.close() };
   }
   return { store: new HttpStore(), bus: createSseBus(), close: () => {} };

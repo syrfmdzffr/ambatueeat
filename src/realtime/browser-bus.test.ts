@@ -108,6 +108,78 @@ describe("createBrowserBus", () => {
   });
 });
 
+/** A Storage of its own: stands for one tab's view of localStorage. */
+function memoryStorage(init: Record<string, string> = {}): Storage {
+  const m = new Map(Object.entries(init));
+  return {
+    get length() {
+      return m.size;
+    },
+    clear: () => m.clear(),
+    getItem: (k) => m.get(k) ?? null,
+    key: (i) => [...m.keys()][i] ?? null,
+    removeItem: (k) => void m.delete(k),
+    setItem: (k, v) => void m.set(k, String(v)),
+  };
+}
+
+describe("createBrowserBus across tabs with storage", () => {
+  // Chrome can deliver a BroadcastChannel message before the sender's localStorage write
+  // reaches the other tab, so a listener that reads the store at once gets stale data.
+  it("holds a remote event until this tab's storage has the sender's write", async () => {
+    const name = uniqueChannel();
+    const senderStorage = memoryStorage({ k: "v1" });
+    const receiverStorage = memoryStorage({ k: "v1" });
+    const sender = createBrowserBus(name, { storageKey: "k", storage: senderStorage });
+    const receiver = createBrowserBus(name, { storageKey: "k", storage: receiverStorage, waitMs: 5000 });
+    buses.push(sender, receiver);
+    const fn = vi.fn();
+    receiver.subscribe(fn);
+
+    senderStorage.setItem("k", "v2");
+    sender.publish({ type: "demo.reset" });
+    await flush();
+    expect(fn).not.toHaveBeenCalled();
+
+    receiverStorage.setItem("k", "v2");
+    window.dispatchEvent(new StorageEvent("storage", { key: "k" }));
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).toHaveBeenCalledWith({ type: "demo.reset" });
+  });
+
+  it("delivers at once when storage already has the write, keeping order", async () => {
+    const name = uniqueChannel();
+    const shared = memoryStorage({ k: "v1" });
+    const sender = createBrowserBus(name, { storageKey: "k", storage: shared });
+    const receiver = createBrowserBus(name, { storageKey: "k", storage: shared });
+    buses.push(sender, receiver);
+    const fn = vi.fn();
+    receiver.subscribe(fn);
+    shared.setItem("k", "v2");
+    sender.publish({ type: "cart.changed", sessionId: "s1" });
+    shared.setItem("k", "v3");
+    sender.publish({ type: "cart.changed", sessionId: "s2" });
+    await flush();
+    expect(fn.mock.calls).toEqual([
+      [{ type: "cart.changed", sessionId: "s1" }],
+      [{ type: "cart.changed", sessionId: "s2" }],
+    ]);
+  });
+
+  it("delivers a held event after waitMs even if storage never catches up", async () => {
+    const name = uniqueChannel();
+    const sender = createBrowserBus(name, { storageKey: "k", storage: memoryStorage({ k: "v2" }) });
+    const receiver = createBrowserBus(name, { storageKey: "k", storage: memoryStorage({ k: "v1" }), waitMs: 20 });
+    buses.push(sender, receiver);
+    const fn = vi.fn();
+    receiver.subscribe(fn);
+    sender.publish({ type: "demo.reset" });
+    await flush();
+    await flush();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("isAppEvent", () => {
   it("isAppEvent accepts bill.changed and rejects one without sessionId", () => {
     expect(isAppEvent({ type: "bill.changed", orderId: "A-041", sessionId: "s1" })).toBe(true);
