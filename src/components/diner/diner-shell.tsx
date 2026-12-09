@@ -15,6 +15,7 @@ import { t } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
 import { DEMO_TABLE_ID, ensureCoDiners, rememberedCoDinerIds, startCoDinerAutoPay } from "@/demo/co-diners";
 import { clientPaymentKind, isDemoMode } from "@/lib/env";
+import { createLatestOnly } from "@/lib/latest-only";
 import type { AppEvent } from "@/realtime/events";
 import { DinerContext, tableLabel, type DinerState } from "./diner-context";
 import { JoinForm } from "./join-form";
@@ -70,23 +71,6 @@ async function loadTable(store: DataStore, tableToken: string): Promise<SessionD
   if (!table) return null;
   const session = await openTableSession(store, table);
   return loadSession(store, table, session.id);
-}
-
-/**
- * Runs loads and reports whether each one is still the latest when it settles, so a slow
- * earlier response never overwrites a newer one.
- */
-function createLatestOnly() {
-  let seq = 0;
-  return async <T,>(load: () => Promise<T>): Promise<{ current: boolean; value: T }> => {
-    const mine = ++seq;
-    try {
-      const value = await load();
-      return { current: mine === seq, value };
-    } catch (error) {
-      throw { current: mine === seq, error };
-    }
-  };
 }
 
 export function DinerShell({ tableToken, children }: { tableToken: string; children: ReactNode }) {

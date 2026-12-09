@@ -11,8 +11,10 @@ import type {
   Participant,
   TableSession,
 } from "@/domain/types";
-import { tf, type Lang } from "@/i18n/dict";
 import type { PaymentProvider } from "@/lib/env";
+
+/** Moved to the dict so the kitchen shares it; re-exported so diner imports keep working. */
+export { tableLabel } from "@/i18n/dict";
 
 export interface DinerState {
   table: DiningTable;
@@ -43,9 +45,4 @@ export function useDiner(): DinerState {
   const v = useContext(DinerContext);
   if (!v) throw new Error("useDiner must be used inside <DinerShell>.");
   return v;
-}
-
-/** "Table 4" / "Meja 4". Seed names are "Table N"; the prefix is dropped so BM does not read "Meja Table 4". */
-export function tableLabel(table: Pick<DiningTable, "name">, lang: Lang): string {
-  return tf("tableLabel", lang, { name: table.name.replace(/^table\s+/i, "") });
 }

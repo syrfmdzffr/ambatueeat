@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bm, cartSummary, en, spiceLabel, t, tf } from "./dict";
+import { bm, cartSummary, columnCount, en, spiceLabel, t, tableLabel, tf } from "./dict";
 
 describe("dict", () => {
   it("translates a key to BM", () => {
@@ -46,5 +46,54 @@ describe("cartSummary", () => {
 
   it("BM says how many more people are still to pay", () => {
     expect(tf("waitingForOthers", "bm", { n: 2 })).toBe("Menunggu 2 orang lagi membayar");
+  });
+});
+
+describe("kitchen copy", () => {
+  it("has every kitchen key in EN and BM", () => {
+    const keys = [
+      "kitchenTitle",
+      "kitchenActive",
+      "kitchenFilter",
+      "filterToday",
+      "filterAll",
+      "soundOn",
+      "soundOff",
+      "soundBlocked",
+      "colReady",
+      "columnCountOne",
+      "columnCountMany",
+      "kitchenEmpty",
+      "paidAtTime",
+      "cookedIn",
+      "timerSincePaid",
+      "timerWaiting",
+      "nearTarget",
+      "overTarget",
+      "cancelOrder",
+      "cancelTitle",
+      "cancelBody",
+      "cancelConfirm",
+      "keepOrder",
+      "newOrderAnnounce",
+    ];
+    for (const key of keys) {
+      expect(en, key).toHaveProperty(key);
+      expect(bm, key).toHaveProperty(key);
+    }
+    expect(tf("cancelTitle", "bm", { id: "A-041", table: "Meja 3" })).toBe("Batalkan pesanan A-041 untuk Meja 3?");
+    expect(tf("overTarget", "en", { min: 12 })).toBe("Over the 12 min target");
+  });
+
+  it("columnCount is singular for one order in EN; BM has no plural", () => {
+    expect(columnCount(1, "en")).toBe("1 order");
+    expect(columnCount(3, "en")).toBe("3 orders");
+    expect(columnCount(1, "bm")).toBe("1 pesanan");
+    expect(columnCount(3, "bm")).toBe("3 pesanan");
+  });
+
+  it("tableLabel drops the seed's Table prefix", () => {
+    expect(tableLabel({ name: "Table 3" }, "bm")).toBe("Meja 3");
+    expect(tableLabel({ name: "Table 3" }, "en")).toBe("Table 3");
   });
 });

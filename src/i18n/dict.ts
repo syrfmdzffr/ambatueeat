@@ -1,4 +1,4 @@
-import type { Lang } from "@/domain/types";
+import type { DiningTable, Lang } from "@/domain/types";
 
 export type { Lang };
 
@@ -132,6 +132,32 @@ export const en = {
   // Errors
   genericError: "Something went wrong. Please try again.",
   retry: "Try again",
+
+  // ---- Kitchen (plan 3) ----
+  kitchenTitle: "Kitchen",
+  kitchenActive: "{n} active",
+  kitchenFilter: "Show orders",
+  filterToday: "Today",
+  filterAll: "All",
+  soundOn: "Sound on",
+  soundOff: "Sound off",
+  soundBlocked: "Tap to turn on sound",
+  colReady: "Ready to serve",
+  columnCountOne: "1 order",
+  columnCountMany: "{n} orders",
+  kitchenEmpty: "No orders here.",
+  paidAtTime: "Paid {time}",
+  cookedIn: "Cooked in {time}",
+  timerSincePaid: "{time} since paid",
+  timerWaiting: "Waiting {time}",
+  nearTarget: "Near the {min} min target",
+  overTarget: "Over the {min} min target",
+  cancelOrder: "Cancel order",
+  cancelTitle: "Cancel order {id} for {table}?",
+  cancelBody: "The diner has already paid. Settle the refund at the counter.",
+  cancelConfirm: "Yes, cancel order",
+  keepOrder: "Keep order",
+  newOrderAnnounce: "New order {id} for {table}",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -252,6 +278,31 @@ export const bm: Record<DictKey, string> = {
 
   genericError: "Ada masalah. Sila cuba lagi.",
   retry: "Cuba lagi",
+
+  kitchenTitle: "Dapur",
+  kitchenActive: "{n} aktif",
+  kitchenFilter: "Tunjuk pesanan",
+  filterToday: "Hari ini",
+  filterAll: "Semua",
+  soundOn: "Bunyi hidup",
+  soundOff: "Bunyi mati",
+  soundBlocked: "Ketik untuk hidupkan bunyi",
+  colReady: "Sedia dihidang",
+  columnCountOne: "1 pesanan",
+  columnCountMany: "{n} pesanan",
+  kitchenEmpty: "Tiada pesanan di sini.",
+  paidAtTime: "Dibayar {time}",
+  cookedIn: "Dimasak dalam {time}",
+  timerSincePaid: "{time} sejak dibayar",
+  timerWaiting: "Menunggu {time}",
+  nearTarget: "Hampir sasaran {min} min",
+  overTarget: "Melebihi sasaran {min} min",
+  cancelOrder: "Batal pesanan",
+  cancelTitle: "Batalkan pesanan {id} untuk {table}?",
+  cancelBody: "Pelanggan sudah membayar. Selesaikan bayaran balik di kaunter.",
+  cancelConfirm: "Ya, batalkan pesanan",
+  keepOrder: "Simpan pesanan",
+  newOrderAnnounce: "Pesanan baharu {id} untuk {table}",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
@@ -270,6 +321,16 @@ export function tf(key: DictKey, lang: Lang, vars: Record<string, string | numbe
 /** "View cart · 1 item" / "View cart · 3 items" (BM nouns do not change for the plural). */
 export function cartSummary(n: number, lang: Lang): string {
   return n === 1 ? t("cartSummaryOne", lang) : tf("cartSummary", lang, { n });
+}
+
+/** "1 order" / "3 orders" (BM: "3 pesanan"; the noun does not change for the plural). */
+export function columnCount(n: number, lang: Lang): string {
+  return n === 1 ? t("columnCountOne", lang) : tf("columnCountMany", lang, { n });
+}
+
+/** "Table 4" / "Meja 4". Seed names are "Table N"; the prefix is dropped so BM does not read "Meja Table 4". */
+export function tableLabel(table: Pick<DiningTable, "name">, lang: Lang): string {
+  return tf("tableLabel", lang, { name: table.name.replace(/^table\s+/i, "") });
 }
 
 /** "Spicy 2/3" / "Pedas 2/3". */
