@@ -1,7 +1,7 @@
 // Server-only: the real-mode DataStore used by the /api route handlers.
 // Prisma (and the native SQLite driver) is loaded on first call, never at import time,
 // so demo mode and `next build` without DATABASE_URL never touch it.
-import type { BillShare } from "@/domain/types";
+import type { BillShare, Employee } from "@/domain/types";
 import type { DataStore } from "./store";
 
 /**
@@ -20,7 +20,24 @@ export interface PaymentRefStore {
   findShareByBillCode(billCode: string): Promise<BillShare | null>;
 }
 
-export type ServerStore = DataStore & PaymentRefStore;
+/** What staff sign-in needs: the employee, the stored bcrypt hash and the session epoch. */
+export interface StaffCredentials {
+  employee: Employee;
+  /** Null until the Owner sets a password; the employee cannot sign in until then. */
+  passwordHash: string | null;
+  /** A session cookie carrying another epoch is signed out. */
+  sessionEpoch: number;
+}
+
+/** Staff credentials. Server-only and implemented by PrismaStore alone (demo mode has no sign-in). */
+export interface StaffAuthStore {
+  /** Null for an unknown employee. */
+  getStaffCredentials(employeeId: string): Promise<StaffCredentials | null>;
+  /** Saves a bcrypt hash and bumps sessionEpoch (signs out every session of this employee). NOT_FOUND. */
+  setStaffPasswordHash(employeeId: string, passwordHash: string): Promise<void>;
+}
+
+export type ServerStore = DataStore & PaymentRefStore & StaffAuthStore;
 
 const cache = globalThis as unknown as { __ambatueeatServerStore?: Promise<ServerStore> };
 

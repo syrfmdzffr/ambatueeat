@@ -29,8 +29,6 @@ runStoreContract(
       await clientOf.get(store)!.item.update({ where: { id: itemId }, data: { priceSen } });
     },
   },
-  // re-enabled in Task 3
-  { skipAdmin: true },
 );
 
 describe("PrismaStore", () => {
@@ -145,6 +143,98 @@ describe("PrismaStore", () => {
     } finally {
       off();
     }
+  });
+
+  describe("StaffAuthStore", () => {
+    it("seeded staff can be given a password hash", async () => {
+      const prisma = freshClient();
+      const store = new PrismaStore(prisma);
+      await seedDatabase(prisma, new Date(), { staffPasswordHash: "h" });
+      expect(await store.getStaffCredentials("emp-aina")).toEqual({
+        employee: { id: "emp-aina", name: "Aina", role: "PartTime", type: "PartTime", hourlyRateSen: expect.any(Number) },
+        passwordHash: "h",
+        sessionEpoch: 0,
+      });
+      expect(await store.getStaffCredentials("emp-nobody")).toBeNull();
+    });
+
+    it("the seed leaves staff without a password by default", async () => {
+      const store = new PrismaStore(freshClient());
+      expect(await store.getStaffCredentials("emp-asyraf")).toMatchObject({ passwordHash: null, sessionEpoch: 0 });
+    });
+
+    it("setStaffPasswordHash bumps the epoch", async () => {
+      const prisma = freshClient();
+      const store = new PrismaStore(prisma);
+      await seedDatabase(prisma, new Date(), { staffPasswordHash: "old" });
+      await store.setStaffPasswordHash("emp-aina", "new");
+      expect(await store.getStaffCredentials("emp-aina")).toMatchObject({ passwordHash: "new", sessionEpoch: 1 });
+      await store.setStaffPasswordHash("emp-aina", "newer");
+      expect(await store.getStaffCredentials("emp-aina")).toMatchObject({ passwordHash: "newer", sessionEpoch: 2 });
+      // Other staff are untouched.
+      expect(await store.getStaffCredentials("emp-zahid")).toMatchObject({ passwordHash: "old", sessionEpoch: 0 });
+      await expect(store.setStaffPasswordHash("emp-nobody", "x")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("employee writes never return or clear the password", async () => {
+      const prisma = freshClient();
+      const store = new PrismaStore(prisma);
+      await seedDatabase(prisma, new Date(), { staffPasswordHash: "h" });
+      const updated = await store.updateEmployee("emp-aina", {
+        name: "Aina",
+        role: "PartTime",
+        type: "PartTime",
+        hourlyRateSen: 1300,
+      });
+      expect(Object.keys(updated).sort()).toEqual(["hourlyRateSen", "id", "name", "role", "type"]);
+      expect(await store.getStaffCredentials("emp-aina")).toMatchObject({ passwordHash: "h", sessionEpoch: 0 });
+      const created = await store.createEmployee({ name: "Siti", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 });
+      expect(await store.getStaffCredentials(created.id)).toMatchObject({ passwordHash: null, sessionEpoch: 0 });
+    });
+  });
+
+  it("admin writes publish catalog.changed on the server bus", async () => {
+    const store = new PrismaStore(freshClient());
+    const seen: AppEvent[] = [];
+    const off = serverBus.subscribe((e) => seen.push(e));
+    try {
+      const [item] = await store.listItems();
+      await store.setItemAvailable(item.id, false);
+      const category = await store.createCategory({ nameEn: "Desserts", nameBm: "Pencuci mulut", sortOrder: 9 });
+      const table = await store.createTable({ name: "Patio 1" });
+      const promo = await store.createPromotion({
+        code: "EID15",
+        percent: 15,
+        validFrom: "2020-01-01T00:00:00.000Z",
+        validTo: "2099-12-31T00:00:00.000Z",
+        active: true,
+      });
+      await store.createEmployee({ name: "Siti", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 });
+      // A refused write publishes nothing.
+      await expect(store.createTable({ name: "patio 1" })).rejects.toMatchObject({ code: "DUPLICATE" });
+      await store.deleteCategory(category.id);
+      await store.deleteTable(table.id);
+      await store.deletePromotion(promo.id);
+      expect(seen).toEqual([
+        { type: "catalog.changed", kind: "menu" },
+        { type: "catalog.changed", kind: "menu" },
+        { type: "catalog.changed", kind: "tables" },
+        { type: "catalog.changed", kind: "promotions" },
+        { type: "catalog.changed", kind: "staff" },
+        { type: "catalog.changed", kind: "menu" },
+        { type: "catalog.changed", kind: "tables" },
+        { type: "catalog.changed", kind: "promotions" },
+      ]);
+    } finally {
+      off();
+    }
+  });
+
+  it("createTable places new tables after the last one", async () => {
+    const store = new PrismaStore(freshClient());
+    const a = await store.createTable({ name: "Patio 1" });
+    const b = await store.createTable({ name: "Patio 2" });
+    expect((await store.listTables()).slice(-2)).toEqual([a, b]);
   });
 
   describe("PaymentRefStore", () => {

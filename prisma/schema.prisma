@@ -67,6 +67,8 @@ model Item {
   allergens     String     @default("[]")
   prepTargetMin Int
   available     Boolean    @default(true)
+  /// Deleted from the menu but kept because an order names it (history keeps its name).
+  archived      Boolean    @default(false)
   cartLines     CartLine[]
   orderItems    OrderItem[]
 
@@ -80,6 +82,8 @@ model DiningTable {
   name     String
   qrToken  String         @unique
   status   TableStatus    @default(Available)
+  /// Deleted but kept because an order or session points at it; its token no longer resolves.
+  archived Boolean        @default(false)
   sessions TableSession[]
   orders   Order[]
 }
@@ -126,6 +130,7 @@ model CartLine {
 
 model Promotion {
   id        String   @id
+  /// Stored normalised (trimmed, uppercase).
   code      String   @unique
   percent   Int
   validFrom DateTime
@@ -204,8 +209,10 @@ model Employee {
   role          Role
   type          EmploymentType
   hourlyRateSen Int?
-  /// Filled in by plan 4 (staff login).
+  /// bcrypt hash; null until the Owner sets a password (the employee cannot sign in until then).
   passwordHash  String?
+  /// Bumped by a password reset; a session cookie whose epoch differs is signed out.
+  sessionEpoch  Int            @default(0)
 }
 
 /// Single row (id 1): the next order sequence number.

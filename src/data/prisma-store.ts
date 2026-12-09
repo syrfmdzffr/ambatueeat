@@ -1,10 +1,23 @@
 // Real-mode DataStore over Prisma + SQLite. Behaves exactly like BrowserStore
 // (the shared contract in store.contract.ts runs against both). Server-only.
-import { itemInputOf } from "@/domain/admin-input";
+import {
+  checkCategory,
+  checkEmployee,
+  checkItem,
+  checkPromotion,
+  checkTable,
+  itemInputOf,
+  type CategoryInput,
+  type EmployeeInput,
+  type ItemInput,
+  type PromotionInput,
+  type TableInput,
+} from "@/domain/admin-input";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
+import { newQrToken } from "@/domain/qr";
 import { splitBill } from "@/domain/split";
 import type {
   BillShare,
@@ -21,12 +34,17 @@ import type {
   TableSession,
 } from "@/domain/types";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
-import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
+import { publishSafely, type AppEvent, type CatalogKind, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
-import type { PaymentRefStore } from "./server-store";
+import type { PaymentRefStore, StaffAuthStore, StaffCredentials } from "./server-store";
 import {
   StoreError,
+  checkPage,
+  checkedOrThrow,
+  sameTableName,
+  slugId,
+  sortEmployees,
   splitOrThrow,
   type DataStore,
   type OrderFilter,
@@ -55,6 +73,7 @@ type ParticipantRow = Prisma.ParticipantGetPayload<object>;
 type CartLineRow = Prisma.CartLineGetPayload<object>;
 type PromotionRow = Prisma.PromotionGetPayload<object>;
 type BillShareRow = Prisma.BillShareGetPayload<object>;
+type EmployeeRow = Prisma.EmployeeGetPayload<object>;
 const orderInclude = { items: { orderBy: { position: "asc" } } } as const;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
@@ -82,19 +101,41 @@ function toItem(r: ItemRow): Item {
     allergens: parseAllergens(r.allergens),
     prepTargetMin: r.prepTargetMin,
     available: r.available,
-    // TODO(plan 4 task 3): read the archived column.
-    archived: false,
+    archived: r.archived,
   };
 }
 
-// TODO(plan 4 task 3): read the archived column.
 const toTable = (r: TableRow): DiningTable => ({
   id: r.id,
   name: r.name,
   qrToken: r.qrToken,
   status: r.status,
-  archived: false,
+  archived: r.archived,
 });
+
+/** Drops the password hash and session epoch: they never leave the server-only auth calls. */
+const toEmployee = (r: EmployeeRow): Employee => ({
+  id: r.id,
+  name: r.name,
+  role: r.role,
+  type: r.type,
+  hourlyRateSen: r.hourlyRateSen,
+});
+
+const categorySelect = { id: true, nameEn: true, nameBm: true, sortOrder: true } as const;
+
+const promotionData = (value: PromotionInput) => ({
+  ...value,
+  validFrom: new Date(value.validFrom),
+  validTo: new Date(value.validTo),
+});
+
+async function idsOf(rows: Promise<{ id: string }[]>): Promise<Set<string>> {
+  return new Set((await rows).map((r) => r.id));
+}
+
+/** An ItemInput as Item columns (allergens are a JSON string in SQLite). */
+const itemData = (value: ItemInput) => ({ ...value, allergens: JSON.stringify(value.allergens) });
 
 const toSession = (r: SessionRow): TableSession => ({
   id: r.id,
@@ -166,6 +207,30 @@ const shareOrder = [{ position: "asc" }, { id: "asc" }] as const;
 
 const seqOf = (orderId: string) => Number(orderId.slice(2)) || 0;
 
+/** Newest first; seq breaks ties, so A-1000 sorts after A-999. */
+const newestFirst = [{ createdAt: "desc" }, { seq: "desc" }] satisfies Prisma.OrderOrderByWithRelationInput[];
+
+/** The filter as a where clause; null when it can match nothing (an unparseable since or until, as in BrowserStore). */
+function orderWhere(filter: OrderFilter): Prisma.OrderWhereInput | null {
+  const { statuses, since, until, sessionId } = filter;
+  const where: Prisma.OrderWhereInput = {};
+  if (statuses) where.status = { in: statuses };
+  if (sessionId !== undefined) where.sessionId = sessionId;
+  const createdAt: Prisma.DateTimeFilter = {};
+  if (since !== undefined) {
+    const sinceDate = new Date(since);
+    if (Number.isNaN(sinceDate.getTime())) return null;
+    createdAt.gte = sinceDate;
+  }
+  if (until !== undefined) {
+    const untilDate = new Date(until);
+    if (Number.isNaN(untilDate.getTime())) return null;
+    createdAt.lt = untilDate;
+  }
+  if (since !== undefined || until !== undefined) where.createdAt = createdAt;
+  return where;
+}
+
 function randomId(prefix: string): string {
   return `${prefix}-${globalThis.crypto.randomUUID()}`;
 }
@@ -175,9 +240,15 @@ function randomId(prefix: string): string {
 
 /**
  * Replaces everything in the database with buildSeed(now). Used by `npm run seed`
- * and by the tests. Runs in one transaction.
+ * and by the tests. Runs in one transaction. Every seeded employee gets `staffPasswordHash`
+ * (default null: no one can sign in) and session epoch 0.
  */
-export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<void> {
+export async function seedDatabase(
+  prisma: PrismaClient,
+  now: Date,
+  opts: { staffPasswordHash?: string | null } = {},
+): Promise<void> {
+  const passwordHash = opts.staffPasswordHash ?? null;
   const seed = buildSeed(now);
   await prisma.$transaction(
     async (tx) => {
@@ -197,21 +268,29 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
 
       await tx.category.createMany({ data: seed.categories });
       await tx.item.createMany({
-        // TODO(plan 4 task 3): store archived once the column exists.
         data: seed.items.map((i, position) => ({
-          ...itemInputOf(i),
+          ...itemData(itemInputOf(i)),
           id: i.id,
           position,
-          allergens: JSON.stringify(i.allergens),
+          archived: i.archived,
         })),
       });
       await tx.diningTable.createMany({
-        data: seed.tables.map((t, position) => ({ id: t.id, name: t.name, qrToken: t.qrToken, status: t.status, position })),
+        data: seed.tables.map((t, position) => ({
+          id: t.id,
+          name: t.name,
+          qrToken: t.qrToken,
+          status: t.status,
+          archived: t.archived,
+          position,
+        })),
       });
       await tx.promotion.createMany({
         data: seed.promotions.map((p) => ({ ...p, validFrom: new Date(p.validFrom), validTo: new Date(p.validTo) })),
       });
-      await tx.employee.createMany({ data: seed.employees });
+      await tx.employee.createMany({
+        data: seed.employees.map((e) => ({ ...e, passwordHash, sessionEpoch: 0 })),
+      });
       await tx.order.createMany({
         data: seed.orders.map((o) => ({
           id: o.id,
@@ -244,7 +323,10 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
 // ---------------------------------------------------------------------------
 // Store
 
-export class PrismaStore implements DataStore, PaymentRefStore {
+/** How many fresh tokens createTable / regenerateTableToken try before giving up on clashes. */
+const TOKEN_ATTEMPTS = 5;
+
+export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
   private readonly now: () => Date;
   private readonly bus: EventBus;
 
@@ -259,6 +341,10 @@ export class PrismaStore implements DataStore, PaymentRefStore {
   /** Called only after the write's transaction committed. */
   private publish(e: AppEvent): void {
     publishSafely(this.bus, e);
+  }
+
+  private publishCatalog(kind: CatalogKind): void {
+    this.publish({ type: "catalog.changed", kind });
   }
 
   private publishOrder(order: Order): Order {
@@ -278,8 +364,12 @@ export class PrismaStore implements DataStore, PaymentRefStore {
   }
 
   async setItemAvailable(itemId: string, available: boolean): Promise<void> {
-    const { count } = await this.prisma.item.updateMany({ where: { id: itemId }, data: { available } });
-    if (count !== 1) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+    await this.prisma.$transaction(async (tx) => {
+      const item = await this.requireItem(tx, itemId);
+      if (item.archived) throw new StoreError("BAD_REQUEST", `item ${itemId} is archived`);
+      await tx.item.update({ where: { id: itemId }, data: { available } });
+    });
+    this.publishCatalog("menu");
   }
 
   async listTables(): Promise<DiningTable[]> {
@@ -289,13 +379,12 @@ export class PrismaStore implements DataStore, PaymentRefStore {
 
   async getTableByToken(token: string): Promise<DiningTable | null> {
     const row = await this.prisma.diningTable.findUnique({ where: { qrToken: token } });
-    return row ? toTable(row) : null;
+    return row && !row.archived ? toTable(row) : null;
   }
 
   async openSession(tableId: string): Promise<TableSession> {
     return this.prisma.$transaction(async (tx) => {
-      const table = await tx.diningTable.findUnique({ where: { id: tableId }, select: { id: true } });
-      if (!table) throw new StoreError("NOT_FOUND", `table ${tableId}`);
+      await this.requireLiveTable(tx, tableId);
       const existing = await tx.tableSession.findFirst({
         where: { tableId, closedAt: null },
         orderBy: { openedAt: "asc" },
@@ -452,20 +541,12 @@ export class PrismaStore implements DataStore, PaymentRefStore {
   }
 
   async listOrders(filter: OrderFilter = {}): Promise<Order[]> {
-    const { statuses, since, sessionId } = filter;
-    const where: Prisma.OrderWhereInput = {};
-    if (statuses) where.status = { in: statuses };
-    if (sessionId !== undefined) where.sessionId = sessionId;
-    if (since !== undefined) {
-      const sinceDate = new Date(since);
-      // Same as BrowserStore: an unparseable `since` matches nothing.
-      if (Number.isNaN(sinceDate.getTime())) return [];
-      where.createdAt = { gte: sinceDate };
-    }
+    const where = orderWhere(filter);
+    if (where === null) return [];
     // Items are loaded with a join on the same filter instead of `include`: with a month of history,
     // `include` would bind one parameter per order and pass SQLite's bound-parameter limit.
     const [rows, items] = await this.prisma.$transaction([
-      this.prisma.order.findMany({ where, orderBy: [{ createdAt: "desc" }, { seq: "desc" }] }),
+      this.prisma.order.findMany({ where, orderBy: newestFirst }),
       this.prisma.orderItem.findMany({ where: { order: where }, orderBy: [{ orderId: "asc" }, { position: "asc" }] }),
     ]);
     const byOrder = new Map<string, OrderRow["items"]>();
@@ -664,80 +745,336 @@ export class PrismaStore implements DataStore, PaymentRefStore {
     return toOrder(row);
   }
 
-  // Admin methods land in PrismaStore in plan 4 task 3; the contract skips them until then.
-  async createCategory(): Promise<Category> {
-    throw new Error("plan 4 task 3");
+  async pageOrders(filter: OrderFilter, page: { offset: number; limit: number }): Promise<OrderPage> {
+    checkPage(page);
+    const where = orderWhere(filter);
+    if (where === null) return { orders: [], total: 0 };
+    // One read, so the page and the total agree. At most 100 orders, so `include` stays well
+    // inside SQLite's bound-parameter limit.
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.order.findMany({
+        where,
+        orderBy: newestFirst,
+        skip: page.offset,
+        take: page.limit,
+        include: orderInclude,
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+    return { orders: rows.map(toOrder), total };
   }
 
-  async updateCategory(): Promise<Category> {
-    throw new Error("plan 4 task 3");
+  // -------------------------------------------------------------------------
+  // Admin: categories
+
+  async createCategory(input: CategoryInput): Promise<Category> {
+    const value = checkedOrThrow(checkCategory(input));
+    const category = await this.prisma.$transaction(async (tx) => {
+      const taken = await idsOf(tx.category.findMany({ select: { id: true } }));
+      const id = slugId("cat", value.nameEn, (x) => taken.has(x));
+      return tx.category.create({ data: { id, ...value }, select: categorySelect });
+    });
+    this.publishCatalog("menu");
+    return category;
   }
 
-  async deleteCategory(): Promise<void> {
-    throw new Error("plan 4 task 3");
+  async updateCategory(id: string, input: CategoryInput): Promise<Category> {
+    const value = checkedOrThrow(checkCategory(input));
+    const category = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.category.updateMany({ where: { id }, data: value });
+      if (count !== 1) throw new StoreError("NOT_FOUND", `category ${id}`);
+      return tx.category.findUniqueOrThrow({ where: { id }, select: categorySelect });
+    });
+    this.publishCatalog("menu");
+    return category;
   }
 
-  async createItem(): Promise<Item> {
-    throw new Error("plan 4 task 3");
+  async deleteCategory(id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const found = await tx.category.findUnique({ where: { id }, select: { id: true } });
+      if (!found) throw new StoreError("NOT_FOUND", `category ${id}`);
+      // Archived items count: they still belong to the category.
+      if ((await tx.item.count({ where: { categoryId: id } })) > 0)
+        throw new StoreError("IN_USE", "Move or delete the items in this category first");
+      await tx.category.delete({ where: { id } });
+    });
+    this.publishCatalog("menu");
   }
 
-  async updateItem(): Promise<Item> {
-    throw new Error("plan 4 task 3");
+  // -------------------------------------------------------------------------
+  // Admin: items
+
+  async createItem(input: ItemInput): Promise<Item> {
+    const value = checkedOrThrow(checkItem(input));
+    const item = await this.prisma.$transaction(async (tx) => {
+      await this.requireCategory(tx, value.categoryId);
+      const taken = await idsOf(tx.item.findMany({ select: { id: true } }));
+      const id = slugId("item", value.nameEn, (x) => taken.has(x));
+      const last = await tx.item.aggregate({ _max: { position: true } });
+      const row = await tx.item.create({
+        data: { ...itemData(value), id, position: (last._max.position ?? -1) + 1, archived: false },
+      });
+      return toItem(row);
+    });
+    this.publishCatalog("menu");
+    return item;
   }
 
-  async deleteItem(): Promise<{ archived: boolean }> {
-    throw new Error("plan 4 task 3");
+  async updateItem(id: string, input: ItemInput): Promise<Item> {
+    const value = checkedOrThrow(checkItem(input));
+    const item = await this.prisma.$transaction(async (tx) => {
+      const item = await this.requireItem(tx, id);
+      if (item.archived) throw new StoreError("BAD_REQUEST", `item ${id} is archived`);
+      await this.requireCategory(tx, value.categoryId);
+      return toItem(await tx.item.update({ where: { id }, data: itemData(value) }));
+    });
+    this.publishCatalog("menu");
+    return item;
   }
 
-  async createTable(): Promise<DiningTable> {
-    throw new Error("plan 4 task 3");
+  async deleteItem(id: string): Promise<{ archived: boolean }> {
+    const { archived, sessions } = await this.prisma.$transaction(async (tx) => {
+      await this.requireItem(tx, id);
+      if ((await tx.orderItem.count({ where: { itemId: id } })) > 0) {
+        await tx.item.update({ where: { id }, data: { archived: true, available: false } });
+        return { archived: true, sessions: [] as string[] };
+      }
+      const lines = await tx.cartLine.findMany({ where: { itemId: id }, select: { sessionId: true } });
+      await tx.cartLine.deleteMany({ where: { itemId: id } });
+      await tx.item.delete({ where: { id } });
+      return { archived: false, sessions: [...new Set(lines.map((l) => l.sessionId))] };
+    });
+    this.publishCatalog("menu");
+    for (const sessionId of sessions) this.publish({ type: "cart.changed", sessionId });
+    return { archived };
   }
 
-  async updateTable(): Promise<DiningTable> {
-    throw new Error("plan 4 task 3");
+  // -------------------------------------------------------------------------
+  // Admin: tables
+
+  async createTable(input: TableInput): Promise<DiningTable> {
+    const value = checkedOrThrow(checkTable(input));
+    const table = await this.prisma.$transaction(async (tx) => {
+      await this.requireUniqueTableName(tx, value.name);
+      let id: string;
+      do id = `table-${newQrToken()}`;
+      while (await tx.diningTable.findUnique({ where: { id }, select: { id: true } }));
+      const last = await tx.diningTable.aggregate({ _max: { position: true } });
+      const row = await tx.diningTable.create({
+        data: {
+          id,
+          name: value.name,
+          qrToken: await this.freshToken(tx),
+          status: "Available",
+          archived: false,
+          position: (last._max.position ?? -1) + 1,
+        },
+      });
+      return toTable(row);
+    });
+    this.publishCatalog("tables");
+    return table;
   }
 
-  async deleteTable(): Promise<{ archived: boolean }> {
-    throw new Error("plan 4 task 3");
+  async updateTable(id: string, input: TableInput): Promise<DiningTable> {
+    const value = checkedOrThrow(checkTable(input));
+    const table = await this.prisma.$transaction(async (tx) => {
+      await this.requireLiveTable(tx, id);
+      await this.requireUniqueTableName(tx, value.name, id);
+      return toTable(await tx.diningTable.update({ where: { id }, data: { name: value.name } }));
+    });
+    this.publishCatalog("tables");
+    return table;
   }
 
-  async regenerateTableToken(): Promise<DiningTable> {
-    throw new Error("plan 4 task 3");
+  async deleteTable(id: string): Promise<{ archived: boolean }> {
+    const archived = await this.prisma.$transaction(async (tx) => {
+      const table = await this.requireLiveTable(tx, id);
+      await this.requireIdle(tx, table);
+      const orders = await tx.order.count({ where: { tableId: id } });
+      const sessions = await tx.tableSession.count({ where: { tableId: id } });
+      if (orders > 0 || sessions > 0) {
+        // The token is kept (it is unique), but getTableByToken no longer resolves it.
+        await tx.diningTable.update({ where: { id }, data: { archived: true } });
+        return true;
+      }
+      await tx.diningTable.delete({ where: { id } });
+      return false;
+    });
+    this.publishCatalog("tables");
+    return { archived };
   }
+
+  async regenerateTableToken(id: string): Promise<DiningTable> {
+    const table = await this.prisma.$transaction(async (tx) => {
+      const table = await this.requireLiveTable(tx, id);
+      await this.requireIdle(tx, table);
+      const qrToken = await this.freshToken(tx);
+      return toTable(await tx.diningTable.update({ where: { id }, data: { qrToken } }));
+    });
+    this.publishCatalog("tables");
+    return table;
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin: promotions
 
   async listPromotions(): Promise<Promotion[]> {
-    throw new Error("plan 4 task 3");
+    const rows = await this.prisma.promotion.findMany({ orderBy: [{ code: "asc" }, { id: "asc" }] });
+    return rows.map(toPromotion);
   }
 
-  async createPromotion(): Promise<Promotion> {
-    throw new Error("plan 4 task 3");
+  async createPromotion(input: PromotionInput): Promise<Promotion> {
+    const value = checkedOrThrow(checkPromotion(input));
+    const promo = await this.prisma.$transaction(async (tx) => {
+      await this.requireUniqueCode(tx, value.code);
+      const taken = await idsOf(tx.promotion.findMany({ select: { id: true } }));
+      const id = slugId("promo", value.code, (x) => taken.has(x));
+      return toPromotion(await tx.promotion.create({ data: { id, ...promotionData(value) } }));
+    });
+    this.publishCatalog("promotions");
+    return promo;
   }
 
-  async updatePromotion(): Promise<Promotion> {
-    throw new Error("plan 4 task 3");
+  async updatePromotion(id: string, input: PromotionInput): Promise<Promotion> {
+    const value = checkedOrThrow(checkPromotion(input));
+    const promo = await this.prisma.$transaction(async (tx) => {
+      await this.requirePromotion(tx, id);
+      await this.requireUniqueCode(tx, value.code, id);
+      return toPromotion(await tx.promotion.update({ where: { id }, data: promotionData(value) }));
+    });
+    this.publishCatalog("promotions");
+    return promo;
   }
 
-  async deletePromotion(): Promise<void> {
-    throw new Error("plan 4 task 3");
+  async deletePromotion(id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await this.requirePromotion(tx, id);
+      if ((await tx.order.count({ where: { promoId: id } })) > 0)
+        throw new StoreError("IN_USE", "This promotion has been used; switch it off instead");
+      await tx.promotion.delete({ where: { id } });
+    });
+    this.publishCatalog("promotions");
   }
+
+  // -------------------------------------------------------------------------
+  // Admin: staff
 
   async listEmployees(): Promise<Employee[]> {
-    throw new Error("plan 4 task 3");
+    return sortEmployees((await this.prisma.employee.findMany()).map(toEmployee));
   }
 
-  async createEmployee(): Promise<Employee> {
-    throw new Error("plan 4 task 3");
+  async createEmployee(input: EmployeeInput): Promise<Employee> {
+    const value = checkedOrThrow(checkEmployee(input));
+    const employee = await this.prisma.$transaction(async (tx) => {
+      const taken = await idsOf(tx.employee.findMany({ select: { id: true } }));
+      const id = slugId("emp", value.name, (x) => taken.has(x));
+      // No password: the Owner sets one before the employee can sign in.
+      return toEmployee(await tx.employee.create({ data: { id, ...value, passwordHash: null, sessionEpoch: 0 } }));
+    });
+    this.publishCatalog("staff");
+    return employee;
   }
 
-  async updateEmployee(): Promise<Employee> {
-    throw new Error("plan 4 task 3");
+  async updateEmployee(id: string, input: EmployeeInput): Promise<Employee> {
+    const value = checkedOrThrow(checkEmployee(input));
+    const employee = await this.prisma.$transaction(async (tx) => {
+      const employee = await this.requireEmployee(tx, id);
+      if (value.role !== "Owner") await this.requireAnotherOwner(tx, employee);
+      // Only the profile changes; the password and session epoch are left alone.
+      return toEmployee(await tx.employee.update({ where: { id }, data: value }));
+    });
+    this.publishCatalog("staff");
+    return employee;
   }
 
-  async deleteEmployee(): Promise<void> {
-    throw new Error("plan 4 task 3");
+  async deleteEmployee(id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await this.requireAnotherOwner(tx, await this.requireEmployee(tx, id));
+      await tx.employee.delete({ where: { id } });
+    });
+    this.publishCatalog("staff");
   }
 
-  async pageOrders(): Promise<OrderPage> {
-    throw new Error("plan 4 task 3");
+  // -------------------------------------------------------------------------
+  // StaffAuthStore (server-only; not part of DataStore)
+
+  async getStaffCredentials(employeeId: string): Promise<StaffCredentials | null> {
+    const row = await this.prisma.employee.findUnique({ where: { id: employeeId } });
+    return row ? { employee: toEmployee(row), passwordHash: row.passwordHash, sessionEpoch: row.sessionEpoch } : null;
+  }
+
+  async setStaffPasswordHash(employeeId: string, passwordHash: string): Promise<void> {
+    const { count } = await this.prisma.employee.updateMany({
+      where: { id: employeeId },
+      data: { passwordHash, sessionEpoch: { increment: 1 } },
+    });
+    if (count !== 1) throw new StoreError("NOT_FOUND", `employee ${employeeId}`);
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin helpers
+
+  private async requireItem(tx: Tx, itemId: string): Promise<ItemRow> {
+    const item = await tx.item.findUnique({ where: { id: itemId } });
+    if (!item) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+    return item;
+  }
+
+  private async requireCategory(tx: Tx, categoryId: string): Promise<void> {
+    const found = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+    if (!found) throw new StoreError("BAD_REQUEST", `unknown category ${categoryId}`);
+  }
+
+  /** A table that has not been archived. */
+  private async requireLiveTable(tx: Tx, tableId: string): Promise<TableRow> {
+    const table = await tx.diningTable.findUnique({ where: { id: tableId } });
+    if (!table || table.archived) throw new StoreError("NOT_FOUND", `table ${tableId}`);
+    return table;
+  }
+
+  private async requireUniqueTableName(tx: Tx, name: string, exceptId?: string): Promise<void> {
+    // Few tables, and SQLite has no case-insensitive mode in Prisma: compare here, as BrowserStore does.
+    const live = await tx.diningTable.findMany({ where: { archived: false }, select: { id: true, name: true } });
+    if (live.some((t) => t.id !== exceptId && sameTableName(t.name, name)))
+      throw new StoreError("DUPLICATE", `table ${name}`);
+  }
+
+  /** TABLE_OCCUPIED unless the table is Available with no open session. */
+  private async requireIdle(tx: Tx, table: TableRow): Promise<void> {
+    const open = await tx.tableSession.count({ where: { tableId: table.id, closedAt: null } });
+    if (table.status !== "Available" || open > 0) throw new StoreError("TABLE_OCCUPIED", `table ${table.id}`);
+  }
+
+  /** A token no table (archived ones included) holds; a clash is retried up to TOKEN_ATTEMPTS times. */
+  private async freshToken(tx: Tx): Promise<string> {
+    for (let attempt = 0; attempt < TOKEN_ATTEMPTS; attempt++) {
+      const token = newQrToken();
+      if (!(await tx.diningTable.findUnique({ where: { qrToken: token }, select: { id: true } }))) return token;
+    }
+    throw new Error("could not draw an unused table token");
+  }
+
+  private async requirePromotion(tx: Tx, id: string): Promise<void> {
+    const found = await tx.promotion.findUnique({ where: { id }, select: { id: true } });
+    if (!found) throw new StoreError("NOT_FOUND", `promotion ${id}`);
+  }
+
+  private async requireUniqueCode(tx: Tx, code: string, exceptId?: string): Promise<void> {
+    const taken = await this.promoByCode(tx, code);
+    if (taken && taken.id !== exceptId) throw new StoreError("DUPLICATE", `promo ${code}`);
+  }
+
+  private async requireEmployee(tx: Tx, id: string): Promise<EmployeeRow> {
+    const employee = await tx.employee.findUnique({ where: { id } });
+    if (!employee) throw new StoreError("NOT_FOUND", `employee ${id}`);
+    return employee;
+  }
+
+  /** LAST_OWNER when `employee` is the only Owner. */
+  private async requireAnotherOwner(tx: Tx, employee: EmployeeRow): Promise<void> {
+    if (employee.role !== "Owner") return;
+    const others = await tx.employee.count({ where: { role: "Owner", id: { not: employee.id } } });
+    if (others === 0) throw new StoreError("LAST_OWNER", "There must be at least one Owner");
   }
 }
