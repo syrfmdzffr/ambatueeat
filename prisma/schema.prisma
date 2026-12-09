@@ -1,0 +1,232 @@
+// Real-mode database. Mirrors src/domain/types.ts; money is integer sen.
+// The connection URL lives in prisma.config.ts (Prisma 7).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum TableStatus {
+  Available
+  Occupied
+}
+
+enum OrderStatus {
+  PendingPayment
+  New
+  Cooking
+  Ready
+  Served
+  Cancelled
+}
+
+enum SplitMethod {
+  byItem
+  equal
+  onePays
+}
+
+enum Role {
+  Owner
+  FullTime
+  PartTime
+}
+
+enum EmploymentType {
+  FullTime
+  PartTime
+}
+
+model Category {
+  id        String @id
+  nameEn    String
+  nameBm    String
+  sortOrder Int
+  items     Item[]
+}
+
+model Item {
+  id            String     @id
+  /// Menu order from the seed; not part of the domain type.
+  position      Int        @default(0)
+  categoryId    String
+  category      Category   @relation(fields: [categoryId], references: [id])
+  nameEn        String
+  nameBm        String
+  descEn        String
+  descBm        String
+  priceSen      Int
+  imageUrl      String?
+  halal         Boolean    @default(true)
+  spiceLevel    Int        @default(0)
+  /// JSON array of strings; SQLite has no array columns.
+  allergens     String     @default("[]")
+  prepTargetMin Int
+  available     Boolean    @default(true)
+  /// Deleted from the menu but kept because an order names it (history keeps its name).
+  archived      Boolean    @default(false)
+  cartLines     CartLine[]
+  orderItems    OrderItem[]
+
+  @@index([position])
+}
+
+model DiningTable {
+  id       String         @id
+  /// Floor order from the seed; not part of the domain type.
+  position Int            @default(0)
+  name     String
+  qrToken  String         @unique
+  status   TableStatus    @default(Available)
+  /// Deleted but kept because an order or session points at it; its token no longer resolves.
+  archived Boolean        @default(false)
+  sessions TableSession[]
+  orders   Order[]
+}
+
+model TableSession {
+  id           String        @id
+  tableId      String
+  table        DiningTable   @relation(fields: [tableId], references: [id])
+  openedAt     DateTime
+  closedAt     DateTime?
+  participants Participant[]
+  cartLines    CartLine[]
+  orders       Order[]
+
+  @@index([tableId, closedAt])
+}
+
+model Participant {
+  id          String       @id
+  sessionId   String
+  session     TableSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  displayName String
+  joinedAt    DateTime
+  cartLines   CartLine[]
+  billShares  BillShare[]
+
+  @@index([sessionId])
+}
+
+model CartLine {
+  sessionId     String
+  session       TableSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  itemId        String
+  item          Item         @relation(fields: [itemId], references: [id])
+  qty           Int
+  remarks       String       @default("")
+  addedAt       DateTime
+
+  @@id([participantId, itemId])
+  @@index([sessionId])
+}
+
+model Promotion {
+  id        String   @id
+  /// Stored normalised (trimmed, uppercase).
+  code      String   @unique
+  percent   Int
+  validFrom DateTime
+  validTo   DateTime
+  active    Boolean  @default(true)
+  orders    Order[]
+}
+
+model Order {
+  /// Display id, e.g. "A-041".
+  id          String        @id
+  /// Numeric part of the id; sorts correctly past A-999.
+  seq         Int           @unique
+  tableId     String
+  table       DiningTable   @relation(fields: [tableId], references: [id])
+  sessionId   String?
+  session     TableSession? @relation(fields: [sessionId], references: [id])
+  status      OrderStatus
+  promoId     String?
+  promo       Promotion?    @relation(fields: [promoId], references: [id])
+  subtotalSen Int
+  serviceSen  Int
+  discountSen Int
+  totalSen    Int
+  createdAt   DateTime
+  paidAt      DateTime?
+  cookingAt   DateTime?
+  readyAt     DateTime?
+  servedAt    DateTime?
+  cancelledAt DateTime?
+  items       OrderItem[]
+  billShares  BillShare[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id            Int     @id @default(autoincrement())
+  orderId       String
+  order         Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// Line order within the order.
+  position      Int
+  itemId        String
+  item          Item    @relation(fields: [itemId], references: [id])
+  /// Who added the line; null for orders not placed through a shared cart.
+  participantId String?
+  qty           Int
+  unitPriceSen  Int
+  remarks       String  @default("")
+
+  @@index([orderId])
+}
+
+/// One diner's part of an order's bill. The order reaches the kitchen when every share is paid.
+model BillShare {
+  id            String      @id
+  orderId       String
+  order         Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   Participant @relation(fields: [participantId], references: [id])
+  /// Split order within the order.
+  position      Int
+  amountSen     Int
+  method        SplitMethod
+  paidAt        DateTime?
+  /// Server-only: the ToyyibPay BillCode created for this share; one bill pays one share.
+  billCode      String?     @unique
+
+  @@index([orderId])
+}
+
+model Employee {
+  id            String         @id
+  name          String
+  role          Role
+  type          EmploymentType
+  hourlyRateSen Int?
+  /// bcrypt hash; null until the Owner sets a password (the employee cannot sign in until then).
+  passwordHash  String?
+  /// Bumped by a password reset; a session cookie whose epoch differs is signed out.
+  sessionEpoch  Int            @default(0)
+}
+
+/// Single row (id 1): the next order sequence number.
+model OrderSeq {
+  id   Int @id
+  next Int
+}
+
+/// AI fallback calls counted per Malaysia day (YYYY-MM-DD): key "global", or "ip:<16 hex>" (a daily
+/// salted hash, never the raw IP). Rows older than 2 days are deleted as new calls are counted.
+model AiUsage {
+  day   String
+  key   String
+  count Int    @default(0)
+
+  @@id([day, key])
+}

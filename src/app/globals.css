@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #ffffff;
+  --color-surface: #fafafa;
+  --color-line: #eaeaea;
+  --color-brand: #ffc72c;
+  --color-brand-50: #fff4cc;
+  --color-brand-100: #ffe08a;
+  --color-ink: #111111;
+  --color-muted: #525252;
+  --color-chip: #f2f2f2;
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* Admin printouts (the QR sheet, invoices): A4 with a modest margin. The admin shell hides itself
+   with print:hidden, so only the page's content reaches the paper. */
+@page {
+  size: A4;
+  margin: 12mm;
+}

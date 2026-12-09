@@ -1,0 +1,53 @@
+name: CI
+
+# Lint, typecheck, unit tests and both builds run on every push and pull request. The Playwright
+# suites cost more runner minutes, so they run only on pushes to main and when started by hand.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # The mode is fixed at build time (next.config.ts), so each build sets its own env.
+      - name: Build (demo mode)
+        run: npm run build
+        env:
+          NEXT_PUBLIC_DEMO_MODE: "true"
+      - name: Build (real mode)
+        run: npm run build
+        env:
+          DATABASE_URL: file:./ci.db
+
+  e2e:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: npm run test:e2e:real
