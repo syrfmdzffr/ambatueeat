@@ -389,6 +389,24 @@ export const en = {
   orderNotFoundBody: "No order has this id.",
   backToHistory: "Back to order history",
   unknownDiner: "Diner",
+
+  // Menu assistant: the summary of what was understood
+  aqSpicy: "Spicy",
+  aqNotSpicy: "Not spicy",
+  aqUpTo: "Up to {amount}",
+  aqNo: "No {what}",
+  excl_beef: "beef",
+  excl_chicken: "chicken",
+  excl_mutton: "mutton",
+  excl_fish: "fish",
+  excl_seafood: "seafood",
+  excl_shellfish: "shellfish",
+  excl_peanuts: "peanuts",
+  excl_nuts: "nuts",
+  excl_egg: "egg",
+  excl_dairy: "dairy",
+  excl_gluten: "gluten",
+  excl_soy: "soy",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -760,6 +778,23 @@ export const bm: Record<DictKey, string> = {
   orderNotFoundBody: "Tiada pesanan dengan ID ini.",
   backToHistory: "Kembali ke sejarah pesanan",
   unknownDiner: "Pelanggan",
+
+  aqSpicy: "Pedas",
+  aqNotSpicy: "Tidak pedas",
+  aqUpTo: "Hingga {amount}",
+  aqNo: "Tiada {what}",
+  excl_beef: "daging",
+  excl_chicken: "ayam",
+  excl_mutton: "kambing",
+  excl_fish: "ikan",
+  excl_seafood: "makanan laut",
+  excl_shellfish: "kerang-kerangan",
+  excl_peanuts: "kacang tanah",
+  excl_nuts: "kekacang",
+  excl_egg: "telur",
+  excl_dairy: "tenusu",
+  excl_gluten: "gluten",
+  excl_soy: "soya",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
