@@ -20,7 +20,7 @@ import type {
   PromotionInput,
   TableInput,
 } from "@/domain/admin-input";
-import type { Insights, KitchenStats, PublicPair } from "@/domain/insights";
+import type { Insights, InsightsRange, KitchenStats, PublicPair } from "@/domain/insights";
 import {
   StoreError,
   checkPage,
@@ -264,16 +264,16 @@ export class HttpStore implements DataStore {
     return this.request("GET", `/api/order-history?${q}`);
   }
 
-  // Insights land in HttpStore in plan 5 task 4; the contract skips them until then.
-  getInsights(): Promise<Insights> {
-    throw new Error("plan 5 task 4");
+  getInsights(range: InsightsRange): Promise<Insights> {
+    const q = new URLSearchParams("preset" in range ? { range: range.preset } : { from: range.from, to: range.to });
+    return this.request("GET", `/api/insights?${q}`);
   }
 
-  getPairings(): Promise<PublicPair[]> {
-    throw new Error("plan 5 task 4");
+  async getPairings(): Promise<PublicPair[]> {
+    return (await this.request<{ pairs: PublicPair[] }>("GET", "/api/pairs")).pairs;
   }
 
   getKitchenStats(): Promise<KitchenStats> {
-    throw new Error("plan 5 task 4");
+    return this.request("GET", "/api/kitchen-stats");
   }
 }

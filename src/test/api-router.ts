@@ -29,6 +29,9 @@ import * as billSharePayRoute from "@/app/api/bill-shares/[id]/pay/route";
 import * as loginRoute from "@/app/api/auth/login/route";
 import * as logoutRoute from "@/app/api/auth/logout/route";
 import * as meRoute from "@/app/api/auth/me/route";
+import * as insightsRoute from "@/app/api/insights/route";
+import * as kitchenStatsRoute from "@/app/api/kitchen-stats/route";
+import * as pairsRoute from "@/app/api/pairs/route";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
@@ -65,6 +68,9 @@ const routes: [RegExp, RouteModule][] = [
   [/^\/api\/auth\/login$/, loginRoute],
   [/^\/api\/auth\/logout$/, logoutRoute],
   [/^\/api\/auth\/me$/, meRoute],
+  [/^\/api\/insights$/, insightsRoute],
+  [/^\/api\/kitchen-stats$/, kitchenStatsRoute],
+  [/^\/api\/pairs$/, pairsRoute],
 ];
 
 /** Calls the route handler for `req` (404 for an unknown path, 405 for a method it lacks). */

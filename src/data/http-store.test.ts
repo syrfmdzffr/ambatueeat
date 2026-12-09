@@ -88,8 +88,6 @@ runStoreContract(
     // The store runs on the real clock, as the database was seeded on it.
     now: () => new Date(),
   },
-  // re-enabled in Task 4
-  { skipInsights: true },
 );
 
 const json = (body: unknown) => ({

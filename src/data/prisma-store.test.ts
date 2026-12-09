@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Runs the shared DataStore contract against PrismaStore on real SQLite files.
 // The schema is pushed and seeded once into a template file; each case gets its own copy.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDatabases } from "@/test/sqlite-db";
 import { PrismaStore, seedDatabase } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
@@ -31,11 +31,31 @@ runStoreContract(
     // The store runs on the real clock, as the database was seeded on it.
     now: () => new Date(),
   },
-  // re-enabled in Task 4
-  { skipInsights: true },
 );
 
 describe("PrismaStore", () => {
+  it("getInsights is memoised and cleared by an order write", async () => {
+    const prisma = freshClient();
+    const store = new PrismaStore(prisma, { bus: { publish() {}, subscribe: () => () => {} } });
+    const table = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(table.id);
+    const p = await store.joinSession(session.id, "Aina");
+    const [item] = await store.listItems();
+    await store.setCartLine(session.id, p.id, item.id, 1);
+    const pending = await store.createOrder(session.id);
+
+    const spy = vi.spyOn(prisma.order, "findMany");
+    const first = await store.getInsights({ preset: "7d" });
+    expect(await store.getInsights({ preset: "7d" })).toEqual(first);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await store.markOrderPaid(pending.id);
+    const writes = spy.mock.calls.length;
+    const after = await store.getInsights({ preset: "7d" });
+    expect(spy).toHaveBeenCalledTimes(writes + 1);
+    expect(after.kpis.orders).toBe(first.kpis.orders + 1);
+  });
+
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {
     // The seed's order count depends on `now` (orders served after it, or older than 30 days, are
     // left out), so both seeds use one fixed instant. The template's wall-clock seed would not do:

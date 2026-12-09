@@ -75,10 +75,6 @@ export interface ContractFixtures {
   now(): Date;
 }
 
-export interface ContractOptions {
-  /** Temporary: skips the insights cases for a store that does not have the aggregates yet. */
-  skipInsights?: boolean;
-}
 
 /** A valid new dish in the seed's Rice category. */
 const newItem = (patch: Partial<ItemInput> = {}): ItemInput => ({
@@ -111,7 +107,6 @@ export function runStoreContract(
   name: string,
   make: () => Promise<DataStore>,
   fixtures: ContractFixtures,
-  options: ContractOptions = {},
 ): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
@@ -851,7 +846,7 @@ export function runStoreContract(
       });
     });
 
-    (options.skipInsights ? describe.skip : describe)("insights", () => {
+    describe("insights", () => {
       it("getInsights refuses an invalid range", async () => {
         const store = await make();
         await expectStoreError(store.getInsights({ from: "2026-12-09", to: "2026-12-01" }), "BAD_REQUEST");

@@ -11,7 +11,9 @@ import type {
   PromotionInput,
   TableInput,
 } from "@/domain/admin-input";
+import type { InsightsRange } from "@/domain/insights";
 import { MAX_QTY, isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
+import { mytRange } from "@/domain/myt";
 import { can, type Permission } from "@/domain/permissions";
 import type { OrderStatus, Role, SplitMethod } from "@/domain/types";
 import { isDemoMode, sessionSecret } from "@/lib/env";
@@ -71,6 +73,23 @@ export async function handleApi(run: (store: ServerStore) => Promise<unknown>): 
   // Demo mode keeps all data in the browser; the API does not exist there.
   if (isDemoMode()) return errorResponse("NOT_FOUND");
   return respond(async () => run(await getServerStore()));
+}
+
+/**
+ * Like handleApi (demo mode answers 404), for public GET routes whose answer may be shared by
+ * every visitor: a success carries `Cache-Control: public, s-maxage=…, stale-while-revalidate=3600`
+ * so a CDN can serve it; errors stay no-store. Still dynamic (connection()), so the build never
+ * prerenders a database read. Only for answers that hold nothing private.
+ */
+export async function handlePublicApi(
+  run: (store: ServerStore) => Promise<unknown>,
+  opts: { sMaxAgeSec: number },
+): Promise<Response> {
+  const res = await handleApi(run);
+  if (!res.ok) return res;
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", `public, s-maxage=${opts.sMaxAgeSec}, stale-while-revalidate=3600`);
+  return new Response(res.body, { status: res.status, headers });
 }
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -298,4 +317,33 @@ export function readEmployeeInput(body: Record<string, unknown>): EmployeeInput 
     type: requireString(body, "type") as EmployeeInput["type"],
     hourlyRateSen: nullableNumber(body, "hourlyRateSen"),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Insights
+
+const RANGE_PRESETS = ["today", "7d", "30d"] as const;
+/**
+ * `range=today|7d|30d`, or `from=YYYY-MM-DD&to=YYYY-MM-DD` (both required). Anything else, or
+ * both forms together, is BAD_REQUEST, as is a custom range mytRange refuses (a bad date, from
+ * after to, more than 366 days). Needs no clock, so a route can refuse before any session check.
+ */
+export function parseInsightsRange(params: URLSearchParams): InsightsRange {
+  const range = params.get("range");
+  const from = params.get("from");
+  const to = params.get("to");
+  if (range !== null) {
+    if (from !== null || to !== null) throw badRequest("give range, or from and to, not both");
+    const preset = RANGE_PRESETS.find((p) => p === range);
+    if (!preset) throw badRequest(`unknown range ${range}`);
+    return { preset };
+  }
+  if (from === null || to === null) throw badRequest("range, or from and to, is required");
+  if (mytRange(from, to) === null) throw badRequest("from and to must be YYYY-MM-DD, in order, at most 366 days");
+  return { from, to };
+}
+
+/** Presets are the dashboard's (`dashboard`); a custom range is a report (`reports`). */
+export function insightsPermission(range: InsightsRange): Permission {
+  return "preset" in range ? "dashboard" : "reports";
 }

@@ -13,8 +13,22 @@ import {
   type PromotionInput,
   type TableInput,
 } from "@/domain/admin-input";
-import type { Insights, KitchenStats, PublicPair } from "@/domain/insights";
+import {
+  computeInsights,
+  insightWindows,
+  kitchenStats,
+  pairRules,
+  publicPairs,
+  rangeKey,
+  type Insights,
+  type InsightsRange,
+  type KitchenStats,
+  type PairRule,
+  type PublicPair,
+  type TimeWindow,
+} from "@/domain/insights";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
+import { mytDayStart } from "@/domain/myt";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
@@ -328,9 +342,52 @@ export async function seedDatabase(
 /** How many fresh tokens createTable / regenerateTableToken try before giving up on clashes. */
 const TOKEN_ATTEMPTS = 5;
 
+/** How long getInsights answers from memory (any order write in this process clears it sooner). */
+const INSIGHTS_MEMO_MS = 10_000;
+/** How long getPairings reuses its 30-day pair rules (archived dishes are still left out at once). */
+const PAIRS_MEMO_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
+
+/** Orders that count as a sale (isCountedOrder), as a where clause. */
+const countedWhere = {
+  paidAt: { not: null },
+  status: { notIn: ["PendingPayment", "Cancelled"] },
+} satisfies Prisma.OrderWhereInput;
+
+/** The Order fields, and nothing else (no seq, no line ids or positions). */
+const orderSelect = {
+  id: true,
+  tableId: true,
+  sessionId: true,
+  status: true,
+  promoId: true,
+  subtotalSen: true,
+  serviceSen: true,
+  discountSen: true,
+  totalSen: true,
+  createdAt: true,
+  paidAt: true,
+  cookingAt: true,
+  readyAt: true,
+  servedAt: true,
+  cancelledAt: true,
+} as const;
+const lineSelect = {
+  orderId: true,
+  itemId: true,
+  participantId: true,
+  qty: true,
+  unitPriceSen: true,
+  remarks: true,
+} as const;
+
 export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
   private readonly now: () => Date;
   private readonly bus: EventBus;
+  /** Bumped by every order or menu write in this process; a memo from an earlier epoch is stale. */
+  private writeEpoch = 0;
+  private readonly insightsMemo = new Map<string, { epoch: number; expires: number; value: Insights }>();
+  private pairsMemo: { expires: number; rules: PairRule[] } | null = null;
 
   constructor(
     private readonly prisma: PrismaClient,
@@ -346,10 +403,12 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
   }
 
   private publishCatalog(kind: CatalogKind): void {
+    this.changed();
     this.publish({ type: "catalog.changed", kind });
   }
 
   private publishOrder(order: Order): Order {
+    this.changed();
     // Subscribers get their own copy, so none can change what the caller receives.
     this.publish({ type: "order.changed", order: structuredClone(order) });
     return order;
@@ -603,6 +662,7 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
       const rows = await tx.billShare.findMany({ where: { orderId }, orderBy: [...shareOrder] });
       return { shares: rows.map(toBillShare), sessionId, settled };
     });
+    this.changed();
     this.publish({ type: "bill.changed", orderId, sessionId });
     if (settled) this.publishOrder(settled);
     return shares;
@@ -637,6 +697,7 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
     });
     const { share, order, settled } = result;
     // sessionId is never null here: setBillShares refuses orders without a session.
+    this.changed();
     this.publish({ type: "bill.changed", orderId: order.id, sessionId: order.sessionId ?? "" });
     if (settled) this.publishOrder(order);
     return { share, order };
@@ -747,17 +808,104 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
     return toOrder(row);
   }
 
-  // Insights land in PrismaStore in plan 5 task 4; the contract skips them until then.
-  getInsights(): Promise<Insights> {
-    throw new Error("plan 5 task 4");
+  // -------------------------------------------------------------------------
+  // Insights: computed here, so the browser only ever receives the aggregate.
+
+  /** Drops the insights memo: called after every committed order or menu write. */
+  private changed(): void {
+    this.writeEpoch++;
+    this.insightsMemo.clear();
   }
 
-  getPairings(): Promise<PublicPair[]> {
-    throw new Error("plan 5 task 4");
+  /**
+   * Counted orders created in [since, until), with their lines: the Order fields only. Lines are
+   * loaded with a join on the same filter (see listOrders) to stay inside SQLite's parameter limit.
+   */
+  private async countedOrders(where: Prisma.OrderWhereInput): Promise<Order[]> {
+    const counted = { AND: [countedWhere, where] };
+    const [rows, lines] = await this.prisma.$transaction([
+      this.prisma.order.findMany({ where: counted, select: orderSelect, orderBy: newestFirst }),
+      this.prisma.orderItem.findMany({
+        where: { order: counted },
+        select: lineSelect,
+        orderBy: [{ orderId: "asc" }, { position: "asc" }],
+      }),
+    ]);
+    const byOrder = new Map<string, (typeof lines)[number][]>();
+    for (const l of lines) {
+      const list = byOrder.get(l.orderId);
+      if (list) list.push(l);
+      else byOrder.set(l.orderId, [l]);
+    }
+    return rows.map((r) => ({
+      ...r,
+      createdAt: iso(r.createdAt),
+      paidAt: isoOrNull(r.paidAt),
+      cookingAt: isoOrNull(r.cookingAt),
+      readyAt: isoOrNull(r.readyAt),
+      servedAt: isoOrNull(r.servedAt),
+      cancelledAt: isoOrNull(r.cancelledAt),
+      items: (byOrder.get(r.id) ?? []).map((l) => ({
+        itemId: l.itemId,
+        participantId: l.participantId,
+        qty: l.qty,
+        unitPriceSen: l.unitPriceSen,
+        remarks: l.remarks,
+      })),
+    }));
   }
 
-  getKitchenStats(): Promise<KitchenStats> {
-    throw new Error("plan 5 task 4");
+  private createdIn(w: TimeWindow): Prisma.OrderWhereInput {
+    return { createdAt: { gte: new Date(w.since), lt: new Date(w.until) } };
+  }
+
+  /** Memoised for 10 s by range; any order or menu write in this process clears the memo. */
+  async getInsights(range: InsightsRange): Promise<Insights> {
+    const now = this.now();
+    const w = insightWindows(range, now);
+    if (w === null) throw new StoreError("BAD_REQUEST", "invalid insights range");
+    const key = rangeKey(range);
+    const hit = this.insightsMemo.get(key);
+    if (hit && hit.epoch === this.writeEpoch && hit.expires > now.getTime()) return structuredClone(hit.value);
+
+    const epoch = this.writeEpoch;
+    const since = Math.min(w.previous.since, w.heatmap.since, w.current.since);
+    const until = Math.max(w.previous.until, w.heatmap.until, w.current.until);
+    const [orders, items] = await Promise.all([
+      this.countedOrders(this.createdIn({ since, until })),
+      this.listItems(),
+    ]);
+    const value = computeInsights(orders, items, range, now)!;
+    // A write that landed while we read leaves the result unmemoised.
+    if (epoch === this.writeEpoch) {
+      this.insightsMemo.set(key, { epoch, expires: now.getTime() + INSIGHTS_MEMO_MS, value });
+    }
+    return structuredClone(value);
+  }
+
+  /**
+   * The 30-day pair rules are reused for 10 minutes (staleness is fine for suggestions); the menu
+   * is read on every call, so an archived dish drops out at once.
+   */
+  async getPairings(): Promise<PublicPair[]> {
+    const now = this.now();
+    const memo = this.pairsMemo && this.pairsMemo.expires > now.getTime() ? this.pairsMemo.rules : null;
+    const w = insightWindows({ preset: "30d" }, now)!.current;
+    const [rules, items] = await Promise.all([
+      memo ?? this.countedOrders(this.createdIn(w)).then((orders) => pairRules(orders, w)),
+      this.listItems(),
+    ]);
+    if (memo === null) this.pairsMemo = { expires: now.getTime() + PAIRS_MEMO_MS, rules };
+    return publicPairs(rules, items);
+  }
+
+  async getKitchenStats(): Promise<KitchenStats> {
+    const now = this.now();
+    const start = mytDayStart(now.getTime());
+    const orders = await this.countedOrders({
+      readyAt: { gte: new Date(start), lt: new Date(start + DAY_MS) },
+    });
+    return kitchenStats(orders, now);
   }
 
   async pageOrders(filter: OrderFilter, page: { offset: number; limit: number }): Promise<OrderPage> {
