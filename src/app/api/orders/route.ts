@@ -3,6 +3,7 @@
 import { handleApi, optionalString, parseOrderStatus, parseSince, readBody, requireString } from "@/data/api-route";
 import type { OrderFilter } from "@/data/store";
 
+// TODO(plan 4): staff auth
 export async function GET(request: Request): Promise<Response> {
   return handleApi(async (store) => {
     const params = new URL(request.url).searchParams;

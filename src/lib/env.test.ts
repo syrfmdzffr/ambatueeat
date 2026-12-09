@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isDemoMode } from "./env";
+import { isDemoMode, paymentProvider } from "./env";
 
 describe("isDemoMode", () => {
   afterEach(() => {
@@ -22,5 +22,30 @@ describe("isDemoMode", () => {
     vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
     vi.stubEnv("DATABASE_URL", "file:./dev.db");
     expect(isDemoMode()).toBe(false);
+  });
+});
+
+describe("paymentProvider", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("defaults to mock", () => {
+    vi.stubEnv("PAYMENT_PROVIDER", undefined);
+    expect(paymentProvider()).toBe("mock");
+    vi.stubEnv("PAYMENT_PROVIDER", "");
+    expect(paymentProvider()).toBe("mock");
+  });
+
+  it("reads mock and toyyibpay, ignoring case and spaces", () => {
+    vi.stubEnv("PAYMENT_PROVIDER", " Mock ");
+    expect(paymentProvider()).toBe("mock");
+    vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
+    expect(paymentProvider()).toBe("toyyibpay");
+  });
+
+  it("fails closed: an unknown value is not mock", () => {
+    vi.stubEnv("PAYMENT_PROVIDER", "stripe");
+    expect(paymentProvider()).toBe("toyyibpay");
   });
 });

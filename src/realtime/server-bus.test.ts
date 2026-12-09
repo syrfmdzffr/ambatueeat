@@ -1,13 +1,20 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/server", () => ({ connection: async () => {} }));
 
 import { GET } from "@/app/api/events/route";
 import { serverBus } from "./server-bus";
 
+beforeEach(() => {
+  // /api/events exists only in real mode.
+  vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
+  vi.stubEnv("DATABASE_URL", "file:./unused-by-tests.db");
+});
+
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe("serverBus", () => {
@@ -43,6 +50,15 @@ describe("serverBus", () => {
 });
 
 describe("GET /api/events", () => {
+  it("answers 404 NOT_FOUND in demo mode without subscribing", async () => {
+    vi.stubEnv("DATABASE_URL", undefined);
+    const before = serverBus.subscriberCount();
+    const res = await GET(new Request("http://localhost/api/events"));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "NOT_FOUND" });
+    expect(serverBus.subscriberCount()).toBe(before);
+  });
+
   it("streams bus events as SSE and unsubscribes on abort", async () => {
     const before = serverBus.subscriberCount();
     const ac = new AbortController();

@@ -72,6 +72,7 @@ beforeAll(() => dbs.setup(), 60_000);
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
   vi.stubEnv("DATABASE_URL", "file:./unused-by-tests.db");
+  vi.stubEnv("PAYMENT_PROVIDER", undefined);
   vi.stubGlobal("fetch", vi.fn(routeFetch));
   server.calls = 0;
 });
@@ -150,6 +151,31 @@ describe("API routes", () => {
     const empty = await routeFetch("/api/orders", json({ sessionId: session.id }));
     expect(empty.status).toBe(400);
     expect(await empty.json()).toEqual({ error: "EMPTY_CART" });
+  });
+
+  it("refuse POST /api/orders/:id/pay unless PAYMENT_PROVIDER is mock", async () => {
+    useFreshServerStore();
+    const [table] = await (await routeFetch("/api/tables")).json();
+    const session = await (await routeFetch("/api/sessions", json({ tableId: table.id }))).json();
+    const p = await (await routeFetch(`/api/sessions/${session.id}/participants`, json({ displayName: "Aina" }))).json();
+    const { items } = await (await routeFetch("/api/menu")).json();
+    await routeFetch(`/api/sessions/${session.id}/cart`, {
+      ...json({ participantId: p.id, itemId: items[0].id, qty: 1 }),
+      method: "PUT",
+    });
+    const order = await (await routeFetch("/api/orders", json({ sessionId: session.id }))).json();
+    const pay = () => routeFetch(`/api/orders/${order.id}/pay`, { method: "POST" });
+
+    vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
+    const refused = await pay();
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await (await routeFetch(`/api/orders/${order.id}`)).json()).status).toBe("PendingPayment");
+
+    vi.stubEnv("PAYMENT_PROVIDER", "mock");
+    const paid = await pay();
+    expect(paid.status).toBe(200);
+    expect((await paid.json()).status).toBe("New");
   });
 
   it("answer 500 INTERNAL without leaking details when the store fails unexpectedly", async () => {
