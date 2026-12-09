@@ -7,7 +7,7 @@ import { DinerShell } from "@/components/diner/diner-shell";
 import { PARTICIPANT_KEY } from "@/components/diner/use-participant";
 import { BrowserStore } from "@/data/browser-store";
 import { StoreContextProvider } from "@/data/store-provider";
-import type { Participant } from "@/domain/types";
+import type { Participant, TableSession } from "@/domain/types";
 import { createBrowserBus, type BrowserBus } from "@/realtime/browser-bus";
 
 const openBuses = new Set<BrowserBus>();
@@ -52,7 +52,7 @@ export interface RenderDinerOptions extends RenderWithStoreOptions {
   /** Others join before me (default false: I join first). */
   othersFirst?: boolean;
   /** Runs against the store before the shell renders (for example to mark a dish sold out). */
-  before?(store: BrowserStore): Promise<void>;
+  before?(store: BrowserStore, ctx: { session: TableSession; me: Participant; others: Participant[] }): Promise<void>;
 }
 
 /**
@@ -73,7 +73,7 @@ export async function renderDiner(ui: ReactElement, opts: RenderDinerOptions = {
   const me = await store.joinSession(session.id, opts.name ?? "Aina");
   if (!opts.othersFirst) await joinOthers();
   localStorage.setItem(PARTICIPANT_KEY(session.id), me.id);
-  await opts.before?.(store);
+  await opts.before?.(store, { session, me, others });
   r.rerender(<DinerShell tableToken={table.qrToken}>{ui}</DinerShell>);
   await screen.findByRole("navigation", { name: "Main" });
   return { ...r, table, session, me, others };

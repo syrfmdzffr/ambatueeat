@@ -77,6 +77,10 @@ export const en = {
   orderTakenByOther: "Someone at your table already placed this order.",
   itemSoldOutNamed: "{item} just sold out. Remove it to continue.",
   oftenOrderedWith: "Often ordered with",
+  cartTitle: "Table cart",
+  remarksFor: "Remarks for {item}",
+  orderTotals: "Order totals",
+  discountCode: "Discount ({code})",
 
   // Join and session
   joinTitle: "Who's eating?",
@@ -189,6 +193,10 @@ export const bm: Record<DictKey, string> = {
   orderTakenByOther: "Seseorang di meja anda sudah membuat pesanan ini.",
   itemSoldOutNamed: "{item} baru sahaja habis. Buang untuk teruskan.",
   oftenOrderedWith: "Selalu dipesan bersama",
+  cartTitle: "Troli meja",
+  remarksFor: "Catatan untuk {item}",
+  orderTotals: "Jumlah pesanan",
+  discountCode: "Diskaun ({code})",
 
   joinTitle: "Siapa yang makan?",
   joinName: "Nama anda",

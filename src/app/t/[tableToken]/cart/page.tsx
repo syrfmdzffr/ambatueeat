@@ -1,6 +1,5 @@
-import { TabPlaceholder } from "@/components/diner/tab-placeholder";
+import { CartScreen } from "@/components/diner/cart-screen";
 
-// Placeholder until the screen lands (plan 2, Tasks 7, 8, 10 and 11).
 export default function DinerCartPage() {
-  return <TabPlaceholder tab="navCart" />;
+  return <CartScreen />;
 }
