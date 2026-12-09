@@ -3,7 +3,7 @@
 A restaurant POS for Malaysian kedai makan: diners order and split the bill from the table QR, the kitchen works a live board, and the owner sees sales and insights.
 
 <!-- TODO: live URL. Replace the link below with the deployed Vercel address. -->
-**Live demo:** https://&lt;your-vercel-app&gt;.vercel.app/demo
+**Live demo:** https://ambatueeat.vercel.app/demo
 
 No login. Your data stays in your browser.
 
