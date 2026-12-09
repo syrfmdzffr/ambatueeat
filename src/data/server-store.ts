@@ -50,7 +50,13 @@ export interface AiUsageStore {
   reserveAiCall(day: string, ipKey: string, perIp: number, globalCap: number): Promise<boolean>;
 }
 
-export type ServerStore = DataStore & PaymentRefStore & StaffAuthStore & AiUsageStore;
+/** Session-to-table lookup for scoping the event stream. Server-only, implemented by PrismaStore. */
+export interface SessionLookupStore {
+  /** The table the session belongs to (open or closed), or null for an unknown session. */
+  sessionTableId(sessionId: string): Promise<string | null>;
+}
+
+export type ServerStore = DataStore & PaymentRefStore & StaffAuthStore & AiUsageStore & SessionLookupStore;
 
 const cache = globalThis as unknown as { __ambatueeatServerStore?: Promise<ServerStore> };
 

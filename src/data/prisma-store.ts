@@ -53,7 +53,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { publishSafely, type AppEvent, type CatalogKind, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
-import type { AiUsageStore, PaymentRefStore, StaffAuthStore, StaffCredentials } from "./server-store";
+import type { AiUsageStore, PaymentRefStore, SessionLookupStore, StaffAuthStore, StaffCredentials } from "./server-store";
 import {
   StoreError,
   checkPage,
@@ -383,7 +383,7 @@ const lineSelect = {
   remarks: true,
 } as const;
 
-export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore, AiUsageStore {
+export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore, AiUsageStore, SessionLookupStore {
   private readonly now: () => Date;
   private readonly bus: EventBus;
   /** Bumped by every order or menu write in this process; a memo from an earlier epoch is stale. */
@@ -443,6 +443,11 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore, 
   async getTableByToken(token: string): Promise<DiningTable | null> {
     const row = await this.prisma.diningTable.findUnique({ where: { qrToken: token } });
     return row && !row.archived ? toTable(row) : null;
+  }
+
+  async sessionTableId(sessionId: string): Promise<string | null> {
+    const row = await this.prisma.tableSession.findUnique({ where: { id: sessionId }, select: { tableId: true } });
+    return row?.tableId ?? null;
   }
 
   async openSession(tableId: string): Promise<TableSession> {

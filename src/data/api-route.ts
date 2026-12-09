@@ -17,6 +17,7 @@ import { mytRange } from "@/domain/myt";
 import { can, type Permission } from "@/domain/permissions";
 import type { OrderStatus, Role, SplitMethod } from "@/domain/types";
 import { isDemoMode, sessionSecret } from "@/lib/env";
+import { TABLE_PARAM } from "@/lib/table-scope";
 import { getServerStore, type ServerStore } from "./server-store";
 import { StoreError, checkPage, type OrderFilter, type StoreErrorCode } from "./store";
 
@@ -132,6 +133,37 @@ export async function handleStaffApi(
     if (!staff) throw new StoreError("UNAUTHENTICATED");
     if (!can(staff.role, permission)) throw new StoreError("FORBIDDEN", `${staff.role} lacks ${permission}`);
     return run(store, staff);
+  });
+}
+
+/**
+ * Like handleApi (demo mode answers 404), for routes about one order that a diner at the order's
+ * table may call. A write whose body is not application/json answers 400 BAD_REQUEST. A signed-in
+ * staff member holding `orders` runs `run`, as does a request whose `?table=` names the QR token
+ * of the order's own (non-archived) table. No staff cookie and no token answers 401
+ * UNAUTHENTICATED; any other refusal (another table's token, an unknown token or order) answers
+ * 404 NOT_FOUND, so the answer never tells whether an order exists. `run` is never called on refusal.
+ */
+export async function handleOrderScopedApi(
+  request: Request,
+  orderId: () => Promise<string>,
+  run: (store: ServerStore) => Promise<unknown>,
+): Promise<Response> {
+  await connection();
+  if (isDemoMode()) return errorResponse("NOT_FOUND");
+  if (!(await isJsonWriteOrNoBody(request))) return errorResponse("BAD_REQUEST");
+  return respond(async () => {
+    const store = await getServerStore();
+    const staff = await readStaff(request, store, sessionSecret(), new Date());
+    if (staff && can(staff.role, "orders")) return run(store);
+    const token = new URL(request.url).searchParams.get(TABLE_PARAM);
+    if (token === null || token === "") {
+      if (!staff) throw new StoreError("UNAUTHENTICATED");
+      throw new StoreError("NOT_FOUND");
+    }
+    const [table, order] = await Promise.all([store.getTableByToken(token), store.getOrder(await orderId())]);
+    if (!table || !order || order.tableId !== table.id) throw new StoreError("NOT_FOUND");
+    return run(store);
   });
 }
 

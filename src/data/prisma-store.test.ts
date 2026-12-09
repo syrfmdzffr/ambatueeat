@@ -153,6 +153,14 @@ describe("PrismaStore", () => {
     expect((await store.getSession(session.id)).session.closedAt).toBe(cancelled.cancelledAt);
   });
 
+  it("sessionTableId answers the session's table, null for unknown", async () => {
+    const store = new PrismaStore(freshClient(), { bus: { publish() {}, subscribe: () => () => {} } });
+    const table = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(table.id);
+    expect(await store.sessionTableId(session.id)).toBe(table.id);
+    expect(await store.sessionTableId("sess-nope")).toBeNull();
+  });
+
   it("publishes to an injected bus only after committed writes", async () => {
     const events: AppEvent[] = [];
     const store = new PrismaStore(freshClient(), {

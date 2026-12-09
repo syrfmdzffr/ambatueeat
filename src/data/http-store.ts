@@ -21,6 +21,7 @@ import type {
   TableInput,
 } from "@/domain/admin-input";
 import type { Insights, InsightsRange, KitchenStats, PublicPair } from "@/domain/insights";
+import { TABLE_PARAM, currentTableToken } from "@/lib/table-scope";
 import {
   StoreError,
   checkPage,
@@ -78,9 +79,31 @@ function orderQuery(filter: OrderFilter): URLSearchParams | null {
   return q;
 }
 
+export interface HttpStoreOptions {
+  /**
+   * The QR token of the diner's table, sent as `?table=` on the calls scoped to one table (bill
+   * shares), or null off a diner page. Default: read from the page path (currentTableToken).
+   */
+  tableToken?: () => string | null;
+}
+
 export class HttpStore implements DataStore {
+  private readonly tableToken: () => string | null;
+
   /** baseUrl is prefixed to every "/api/..." path; "" means same origin. */
-  constructor(private readonly baseUrl = "") {}
+  constructor(
+    private readonly baseUrl = "",
+    opts: HttpStoreOptions = {},
+  ) {
+    this.tableToken = opts.tableToken ?? currentTableToken;
+  }
+
+  /** The bill-share path for an order, with the table token when there is one. */
+  private sharesPath(orderId: string): string {
+    const token = this.tableToken();
+    const path = `/api/orders/${seg(orderId)}/shares`;
+    return token === null ? path : `${path}?${new URLSearchParams({ [TABLE_PARAM]: token })}`;
+  }
 
   private request<T>(method: string, path: string, body?: unknown): Promise<T> {
     return apiRequest<T>(method, `${this.baseUrl}${path}`, body);
@@ -169,11 +192,11 @@ export class HttpStore implements DataStore {
   }
 
   setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
-    return this.request("PUT", `/api/orders/${seg(orderId)}/shares`, { method, payerId });
+    return this.request("PUT", this.sharesPath(orderId), { method, payerId });
   }
 
   listBillShares(orderId: string): Promise<BillShare[]> {
-    return this.request("GET", `/api/orders/${seg(orderId)}/shares`);
+    return this.request("GET", this.sharesPath(orderId));
   }
 
   payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }> {

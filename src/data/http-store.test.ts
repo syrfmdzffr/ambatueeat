@@ -211,6 +211,46 @@ describe("API routes", () => {
     expect(body.order.status).toBe("New");
   });
 
+  it("bill-share routes need the order's table token or a staff cookie", async () => {
+    useFreshServerStore();
+    const tables: { id: string; qrToken: string }[] = await (await routeFetch("/api/tables")).json();
+    const t4 = tables.find((t) => t.id === "table-4")!;
+    const t1 = tables.find((t) => t.id === "table-1")!;
+    const session = await (await routeFetch("/api/sessions", json({ tableId: t4.id }))).json();
+    const p = await (await routeFetch(`/api/sessions/${session.id}/participants`, json({ displayName: "Aina" }))).json();
+    const { items } = await (await routeFetch("/api/menu")).json();
+    await routeFetch(`/api/sessions/${session.id}/cart`, {
+      ...json({ participantId: p.id, itemId: items[0].id, qty: 1 }),
+      method: "PUT",
+    });
+    const order = await (await routeFetch("/api/orders", json({ sessionId: session.id }))).json();
+    const shares = `/api/orders/${order.id}/shares`;
+    const withToken = (token: string) => `${shares}?${new URLSearchParams({ table: token })}`;
+    const put = (url: string) => routeFetch(url, { ...json({ method: "equal" }), method: "PUT" });
+    expect((await put(withToken(t4.qrToken))).status).toBe(200);
+
+    browser.cookie = null;
+    const anon = await routeFetch(shares);
+    expect(anon.status).toBe(401);
+    expect(await anon.json()).toEqual({ error: "UNAUTHENTICATED" });
+    const other = await routeFetch(withToken(t1.qrToken));
+    expect(other.status).toBe(404);
+    expect(await other.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await routeFetch(withToken("nope"))).status).toBe(404);
+    const own = await routeFetch(withToken(t4.qrToken));
+    expect(own.status).toBe(200);
+    expect(Array.isArray(await own.json())).toBe(true);
+    expect((await put(withToken(t4.qrToken))).status).toBe(200);
+    const anonPut = await put(shares);
+    expect(anonPut.status).toBe(401);
+    expect(await anonPut.json()).toEqual({ error: "UNAUTHENTICATED" });
+    expect((await put(withToken(t1.qrToken))).status).toBe(404);
+    expect((await routeFetch(`/api/orders/A-999/shares?table=${t4.qrToken}`)).status).toBe(404);
+
+    browser.cookie = staffCookie("emp-aina"); // PartTime
+    expect((await routeFetch(shares)).status).toBe(200);
+  });
+
   it("answer 500 INTERNAL without leaking details when the store fails unexpectedly", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     server.store = { listTables: async () => Promise.reject(new Error("disk on fire")) } as unknown as DataStore;
@@ -265,6 +305,24 @@ describe("HttpStore", () => {
 
     respond(418, JSON.stringify({ error: "TEAPOT" }));
     await expect(store.listTables()).rejects.not.toHaveProperty("code");
+  });
+
+  it("HttpStore sends the table token from the diner's path", async () => {
+    const fetchMock = vi.fn(async () => Response.json([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const atTable = new HttpStore("", { tableToken: () => "f5s4kqbbuv" });
+    await atTable.listBillShares("A-001");
+    await atTable.setBillShares("A-001", "equal");
+    const offTable = new HttpStore("", { tableToken: () => null });
+    await offTable.listBillShares("A-001");
+    await offTable.setBillShares("A-001", "equal");
+    const urls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
+    expect(urls).toEqual([
+      "/api/orders/A-001/shares?table=f5s4kqbbuv",
+      "/api/orders/A-001/shares?table=f5s4kqbbuv",
+      "/api/orders/A-001/shares",
+      "/api/orders/A-001/shares",
+    ]);
   });
 
   it("prefixes the base URL and encodes path and query values", async () => {
