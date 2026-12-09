@@ -220,3 +220,13 @@ model OrderSeq {
   id   Int @id
   next Int
 }
+
+/// AI fallback calls counted per Malaysia day (YYYY-MM-DD): key "global", or "ip:<16 hex>" (a daily
+/// salted hash, never the raw IP). Rows older than 2 days are deleted as new calls are counted.
+model AiUsage {
+  day   String
+  key   String
+  count Int    @default(0)
+
+  @@id([day, key])
+}

@@ -1,10 +1,13 @@
 "use client";
 // The diner's menu: search (which also understands "spicy, under RM15, no beef"), category
 // chips, the shared-cart line, dish cards with Add / − n +, and a sticky "View cart" bar above
-// the tab bar.
+// the tab bar. With the AI build flag, words the rules did not understand can be handed to
+// "Ask AI" (one request at a time, never per keystroke); its picks are badged like rule matches.
 import { Search, Users } from "lucide-react";
 import Link from "next/link";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import type { AssistantAnswer } from "@/assistant/ai-answer";
+import { askMenu } from "@/assistant/ask-menu";
 import { buttonClass } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Price } from "@/components/ui/price";
@@ -12,11 +15,18 @@ import { applyMenuQuery, describeMenuQuery, parseMenuQuery } from "@/domain/menu
 import type { Item } from "@/domain/types";
 import { cartSummary, t, tf } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
+import { clientAiEnabled } from "@/lib/env";
 import { AssistantSummary } from "./assistant-summary";
 import { useDiner } from "./diner-context";
 import { ItemCard } from "./item-card";
 import { NoticeBanner } from "./notice-banner";
 import { useMyLines } from "./use-my-lines";
+
+/** The last Ask AI press: for which query, and its answer once it came back. */
+interface AiAsk {
+  query: string;
+  answer: AssistantAnswer | "failed" | null;
+}
 
 export function MenuScreen() {
   const { view, me, items, categories, tableToken } = useDiner();
@@ -25,23 +35,68 @@ export function MenuScreen() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const { qtyOf, setLine, notice } = useMyLines();
   const searchId = useId();
+  const [aiAsk, setAiAsk] = useState<AiAsk | null>(null);
+  const aiBusy = useRef(false);
 
   const sortedCategories = useMemo(
     () => [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
     [categories],
   );
   const parsed = useMemo(() => parseMenuQuery(query, items, categories), [query, items, categories]);
-  const { matches, others: otherDishes } = useMemo(() => {
+  const shown = useMemo(() => {
     const order = new Map(sortedCategories.map((c, i) => [c.id, i]));
     const inCategory = categoryId ? items.filter((i) => i.categoryId === categoryId) : items;
     // Stable sort keeps the store's order within a category.
-    const sorted = [...inCategory].sort(
+    return [...inCategory].sort(
       (a, b) => (order.get(a.categoryId) ?? Infinity) - (order.get(b.categoryId) ?? Infinity),
     );
+  }, [items, sortedCategories, categoryId]);
+
+  // The AI's answer counts only for the query it was asked about.
+  const asked = aiAsk !== null && aiAsk.query === query.trim() ? aiAsk : null;
+  const aiAnswer = asked?.answer ?? null;
+  const aiIds = aiAnswer !== null && aiAnswer !== "failed" && aiAnswer.source === "ai" ? aiAnswer.itemIds : null;
+
+  const { matches, others: otherDishes } = useMemo(() => {
+    if (aiIds) {
+      // Only dishes on screen (this category, not archived) can be picked; any other id is ignored.
+      const byId = new Map(shown.filter((i) => !i.archived).map((i) => [i.id, i]));
+      const picked = [...new Set(aiIds)].flatMap((id) => byId.get(id) ?? []);
+      const pickedIds = new Set(picked.map((i) => i.id));
+      return { matches: picked, others: [...byId.values()].filter((i) => !pickedIds.has(i.id)) };
+    }
     // Plain search (no constraint understood) is filterItems on the raw text, with no "others".
-    return applyMenuQuery(sorted, parsed, query, lang);
-  }, [items, sortedCategories, categoryId, parsed, query, lang]);
-  const assistant = parsed.assistant;
+    return applyMenuQuery(shown, parsed, query, lang);
+  }, [aiIds, shown, parsed, query, lang]);
+
+  const aiOn = clientAiEnabled();
+  const aiPicked = aiIds !== null;
+  const assistant = parsed.assistant || aiPicked;
+  const showSummary = assistant || (aiOn && parsed.unknown.length > 0);
+  const aiBusyNow = asked !== null && asked.answer === null;
+  let aiNotice: "limited" | "error" | null = null;
+  if (aiAnswer === "failed") aiNotice = "error";
+  else if (aiAnswer?.source === "rules" && aiAnswer.reason === "limited") aiNotice = "limited";
+  else if (aiAnswer?.source === "rules" && (aiAnswer.reason === "error" || aiAnswer.reason === "unavailable"))
+    aiNotice = "error";
+  // After "limited" (or an AI answer) asking again for the same words is pointless; after an error it may work.
+  const canAsk = aiOn && parsed.unknown.length > 0 && !aiPicked && aiNotice !== "limited";
+
+  const askAi = () => {
+    const q = query.trim();
+    if (!canAsk || aiBusy.current || q === "") return;
+    aiBusy.current = true;
+    setAiAsk({ query: q, answer: null });
+    askMenu(q)
+      .then(
+        (answer) => answer,
+        () => "failed" as const,
+      )
+      .then((answer) => {
+        aiBusy.current = false;
+        setAiAsk((cur) => (cur && cur.query === q ? { query: q, answer } : cur));
+      });
+  };
 
   const chips: { id: string | null; label: string }[] = [
     { id: null, label: t("categoryAll", lang) },
@@ -77,6 +132,12 @@ export function MenuScreen() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && canAsk) {
+                e.preventDefault();
+                askAi();
+              }
+            }}
             placeholder={t("searchAskPlaceholder", lang)}
             autoComplete="off"
             className="min-h-11 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
@@ -122,13 +183,18 @@ export function MenuScreen() {
 
         <NoticeBanner notice={notice} items={items} lang={lang} />
 
-        {assistant ? (
+        {showSummary ? (
           <AssistantSummary
             count={matches.length}
             chips={describeMenuQuery(parsed.query, lang)}
             ignored={parsed.unknown}
             lang={lang}
-            source="rules"
+            source={aiPicked ? "ai" : "rules"}
+            ai={
+              aiOn
+                ? { available: canAsk, busy: aiBusyNow, onAsk: askAi, notice: aiNotice }
+                : undefined
+            }
           />
         ) : null}
 

@@ -28,7 +28,7 @@ import {
   type TimeWindow,
 } from "@/domain/insights";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
-import { mytDayStart } from "@/domain/myt";
+import { mytDayStart, mytYmd, mytYmdStart } from "@/domain/myt";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
@@ -53,7 +53,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { publishSafely, type AppEvent, type CatalogKind, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
-import type { PaymentRefStore, StaffAuthStore, StaffCredentials } from "./server-store";
+import type { AiUsageStore, PaymentRefStore, StaffAuthStore, StaffCredentials } from "./server-store";
 import {
   StoreError,
   checkPage,
@@ -381,7 +381,7 @@ const lineSelect = {
   remarks: true,
 } as const;
 
-export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
+export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore, AiUsageStore {
   private readonly now: () => Date;
   private readonly bus: EventBus;
   /** Bumped by every order or menu write in this process; a memo from an earlier epoch is stale. */
@@ -1177,6 +1177,34 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
       data: { passwordHash, sessionEpoch: { increment: 1 } },
     });
     if (count !== 1) throw new StoreError("NOT_FOUND", `employee ${employeeId}`);
+  }
+
+  // -------------------------------------------------------------------------
+  // AiUsageStore (server-only; not part of DataStore)
+
+  async reserveAiCall(day: string, ipKey: string, perIp: number, globalCap: number): Promise<boolean> {
+    const dayStart = mytYmdStart(day);
+    if (dayStart === null) throw new StoreError("BAD_REQUEST", `bad day ${day}`);
+    const ipRow = `ip:${ipKey}`;
+    // Plain autocommit statements, each atomic in SQLite, so several instances (or connections) on
+    // one database never hold a transaction open across awaits. Both rows exist first; then each
+    // counter is bumped only while under its cap. The IP goes first: when the global cap refuses,
+    // the IP's count is given back, so a refusal counts nothing and the global count never passes
+    // its cap. A crash between the two leaves at most one extra IP count (fails closed).
+    await this.prisma.$executeRaw`INSERT OR IGNORE INTO "AiUsage" ("day", "key", "count") VALUES (${day}, 'global', 0), (${day}, ${ipRow}, 0)`;
+    const ipOk = await this.prisma.$executeRaw`UPDATE "AiUsage" SET "count" = "count" + 1 WHERE "day" = ${day} AND "key" = ${ipRow} AND "count" < ${perIp}`;
+    let ok = false;
+    if (ipOk === 1) {
+      const globalOk = await this.prisma.$executeRaw`UPDATE "AiUsage" SET "count" = "count" + 1 WHERE "day" = ${day} AND "key" = 'global' AND "count" < ${globalCap}`;
+      ok = globalOk === 1;
+      if (!ok) {
+        await this.prisma.$executeRaw`UPDATE "AiUsage" SET "count" = "count" - 1 WHERE "day" = ${day} AND "key" = ${ipRow} AND "count" > 0`;
+      }
+    }
+    // Keep today and the two days before it (Malaysia days, so string order is date order).
+    const cutoff = mytYmd(dayStart - 2 * DAY_MS);
+    await this.prisma.aiUsage.deleteMany({ where: { day: { lt: cutoff } } });
+    return ok;
   }
 
   // -------------------------------------------------------------------------

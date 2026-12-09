@@ -73,3 +73,33 @@ export function clientBaseUrl(): string | undefined {
   const built = process.env.NEXT_PUBLIC_AMBATUEEAT_BASE_URL;
   return built ? built : undefined;
 }
+
+/** AI fallback calls one IP may make per Malaysia day. */
+export const AI_PER_IP_DAILY = 20;
+const AI_DAILY_CAP_DEFAULT = 300;
+const AI_DAILY_CAP_MAX = 2000;
+
+/**
+ * Whether the "Ask AI" fallback may run: real mode (not demo) and a non-empty ANTHROPIC_API_KEY.
+ * Only says whether a key is present; the key itself is read in src/assistant/claude-server.ts alone.
+ */
+export function aiEnabledFromEnv(env: Record<string, string | undefined>): boolean {
+  if (demoModeFromEnv(env)) return false;
+  return (env.ANTHROPIC_API_KEY ?? "").trim() !== "";
+}
+
+/** AI_DAILY_CAP: AI fallback calls per Malaysia day across every instance. Whole number, clamped 1-2000; default 300. */
+export function aiDailyCapFromEnv(env: Record<string, string | undefined>): number {
+  const raw = (env.AI_DAILY_CAP ?? "").trim();
+  if (!/^\d+$/.test(raw)) return AI_DAILY_CAP_DEFAULT;
+  return Math.min(AI_DAILY_CAP_MAX, Math.max(1, Number(raw)));
+}
+
+/**
+ * Whether the browser offers "Ask AI": the build-time flag NEXT_PUBLIC_AMBATUEEAT_AI (set by
+ * next.config.ts; a plain `process.env.X` access so the inlining works). False when absent, as in
+ * tests. A boolean only: the key never reaches the browser, and the server re-checks every call.
+ */
+export function clientAiEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_AMBATUEEAT_AI === "true";
+}

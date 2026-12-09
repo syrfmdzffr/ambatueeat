@@ -23,6 +23,10 @@ export interface TestDatabases {
   setup(): Promise<void>;
   /** A client on a fresh copy of the seeded template database. */
   freshClient(): PrismaClient;
+  /** A fresh copy of the seeded template, as a `file:` URL, for opening several clients on one file. */
+  freshUrl(): string;
+  /** Another client on `url` (from freshUrl), disconnected by disconnectAll. */
+  clientOn(url: string): PrismaClient;
   /** Disconnects every client handed out so far. Call in afterEach. */
   disconnectAll(): Promise<void>;
   /** Removes the temp directory. Call in afterAll. */
@@ -48,9 +52,15 @@ export function createTestDatabases(prefix = "ambatueeat-db-"): TestDatabases {
       }
     },
     freshClient() {
+      return this.clientOn(this.freshUrl());
+    },
+    freshUrl() {
       const file = path.join(dir, `case-${++caseNo}.db`);
       copyFileSync(template, file);
-      const prisma = createPrismaClient(`file:${file}`);
+      return `file:${file}`;
+    },
+    clientOn(url: string) {
+      const prisma = createPrismaClient(url);
       open.push(prisma);
       return prisma;
     },

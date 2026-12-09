@@ -37,7 +37,20 @@ export interface StaffAuthStore {
   setStaffPasswordHash(employeeId: string, passwordHash: string): Promise<void>;
 }
 
-export type ServerStore = DataStore & PaymentRefStore & StaffAuthStore;
+/**
+ * Daily counters for the AI fallback. Server-only and implemented by PrismaStore alone: the AI runs
+ * in real mode only, and the counts live in the database so every instance shares the caps.
+ */
+export interface AiUsageStore {
+  /**
+   * Atomically counts one call for `ipKey` and 'global' on `day` (a Malaysia YYYY-MM-DD) when both
+   * are under their caps (`perIp`, `globalCap`); false, counting nothing, otherwise. Deletes rows
+   * older than 2 days.
+   */
+  reserveAiCall(day: string, ipKey: string, perIp: number, globalCap: number): Promise<boolean>;
+}
+
+export type ServerStore = DataStore & PaymentRefStore & StaffAuthStore & AiUsageStore;
 
 const cache = globalThis as unknown as { __ambatueeatServerStore?: Promise<ServerStore> };
 

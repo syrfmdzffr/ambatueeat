@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { AssistantAnswer } from "@/assistant/ai-answer";
 import type { BrowserStore } from "@/data/browser-store";
 import { renderDiner } from "@/test/render-diner";
 import { MenuScreen } from "./menu-screen";
@@ -11,7 +12,24 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+const ai = vi.hoisted(() => ({
+  enabled: false,
+  askMenu: null as unknown as Mock<(query: string) => Promise<AssistantAnswer>>,
+}));
+vi.mock("@/lib/env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/env")>()),
+  clientAiEnabled: () => ai.enabled,
+}));
+vi.mock("@/assistant/ask-menu", () => ({
+  askMenu: (query: string) => ai.askMenu(query),
+}));
+
 const NASI_LEMAK = "item-nasi-lemak-ayam";
+
+beforeEach(() => {
+  ai.enabled = false;
+  ai.askMenu = vi.fn(async (): Promise<AssistantAnswer> => ({ source: "rules", reason: "error" }));
+});
 
 afterEach(() => {
   localStorage.clear();
@@ -121,6 +139,92 @@ describe("MenuScreen", () => {
     });
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+  });
+
+  it("Ask AI appears only for unknown words and sends one request", async () => {
+    ai.enabled = true;
+    let resolve: (a: AssistantAnswer) => void = () => {};
+    ai.askMenu = vi.fn(() => new Promise<AssistantAnswer>((r) => (resolve = r)));
+    await renderDiner(<MenuScreen />);
+    const search = screen.getByRole("searchbox", { name: "Search or ask the menu" });
+    fireEvent.change(search, { target: { value: "spicy" } });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    fireEvent.change(search, { target: { value: "tom yum" } });
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+
+    fireEvent.change(search, { target: { value: "something for a hot day" } });
+    const button = screen.getByRole("button", { name: "Ask AI" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(ai.askMenu).toHaveBeenCalledTimes(1);
+    expect(ai.askMenu).toHaveBeenCalledWith("something for a hot day");
+    expect(button).toBeDisabled();
+    await act(async () => resolve({ source: "rules", reason: "error" }));
+    expect(screen.getByRole("status")).toHaveTextContent("AI couldn't answer just now");
+  });
+
+  it("Ask AI is offered for unknown words alone, and Enter asks", async () => {
+    ai.enabled = true;
+    ai.askMenu = vi.fn(async (): Promise<AssistantAnswer> => ({ source: "ai", itemIds: ["item-teh-tarik"] }));
+    await renderDiner(<MenuScreen />);
+    const search = screen.getByRole("searchbox", { name: "Search or ask the menu" });
+    fireEvent.change(search, { target: { value: "cheap" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Ignored: cheap");
+    expect(screen.getByRole("button", { name: "Ask AI" })).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByText("AI picked 1 dish")).toBeInTheDocument();
+    expect(within(card("Teh Tarik")).getByText("Match")).toBeInTheDocument();
+    // A new query drops the AI's picks.
+    fireEvent.change(search, { target: { value: "cheaper" } });
+    expect(screen.queryByText("AI picked 1 dish")).toBeNull();
+    expect(screen.queryByText("Match")).toBeNull();
+  });
+
+  it("AI picks are badged and summarised", async () => {
+    ai.enabled = true;
+    ai.askMenu = vi.fn(async (): Promise<AssistantAnswer> => ({ source: "ai", itemIds: ["item-limau-ais"] }));
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "something for a hot day" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
+    expect(await screen.findByText("AI picked 1 dish")).toBeInTheDocument();
+    expect(within(card("Iced Lime Juice")).getByText("Match")).toBeInTheDocument();
+    expect(screen.getAllByText("Match")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    const other = screen.getByRole("heading", { level: 2, name: "Other dishes" });
+    expect(card("Iced Lime Juice").compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("an AI id the menu does not have is never shown", async () => {
+    ai.enabled = true;
+    ai.askMenu = vi.fn(async (): Promise<AssistantAnswer> => ({ source: "ai", itemIds: ["item-x", "item-limau-ais"] }));
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "something for a hot day" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
+    expect(await screen.findByText("AI picked 1 dish")).toBeInTheDocument();
+    expect(screen.getAllByText("Match")).toHaveLength(1);
+  });
+
+  it("limited keeps the rules result and says so", async () => {
+    ai.enabled = true;
+    ai.askMenu = vi.fn(async (): Promise<AssistantAnswer> => ({ source: "rules", reason: "limited" }));
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "something for a hot day" },
+    });
+    const names = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label") ?? a.textContent);
+    const before = names();
+    const matchesBefore = screen.getAllByText("Match").length;
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
+    expect(await screen.findByText("Ask AI is busy for today. Showing matches from the menu instead.")).toBeInTheDocument();
+    expect(names()).toEqual(before);
+    expect(screen.getAllByText("Match")).toHaveLength(matchesBefore);
+    expect(screen.getByRole("status")).toHaveTextContent(/\d+ dish(es match| matches) · Spicy/);
   });
 
   it("category chip filters and All resets", async () => {

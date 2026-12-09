@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { demoModeFromEnv, paymentProviderFromEnv } from "./src/lib/env";
+import { aiEnabledFromEnv, demoModeFromEnv, paymentProviderFromEnv } from "./src/lib/env";
 
 // Decided once, at build time, and inlined everywhere (layout, client provider and API routes)
 // through isDemoMode(). Build with the same env you run with.
@@ -11,11 +11,16 @@ const payments = demo ? "mock" : paymentProviderFromEnv(process.env);
 // build must see the same PUBLIC_BASE_URL it runs with. Empty means "the page's own origin".
 const baseUrl = process.env.PUBLIC_BASE_URL ?? "";
 
+// Whether the diner app offers "Ask AI": real mode with ANTHROPIC_API_KEY set. A boolean only; the
+// key itself is never inlined and stays on the server (src/assistant/claude-server.ts).
+const ai = !demo && aiEnabledFromEnv(process.env);
+
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_AMBATUEEAT_DEMO: String(demo),
     NEXT_PUBLIC_AMBATUEEAT_PAYMENTS: payments,
     NEXT_PUBLIC_AMBATUEEAT_BASE_URL: baseUrl,
+    NEXT_PUBLIC_AMBATUEEAT_AI: String(ai),
   },
   cacheComponents: true,
   partialPrefetching: true,

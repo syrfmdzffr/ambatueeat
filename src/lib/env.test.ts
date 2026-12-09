@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AI_PER_IP_DAILY,
   MIN_SESSION_SECRET,
+  aiDailyCapFromEnv,
+  aiEnabledFromEnv,
+  clientAiEnabled,
   clientBaseUrl,
   clientPaymentKind,
   isDemoMode,
@@ -131,5 +135,43 @@ describe("clientBaseUrl", () => {
     expect(clientBaseUrl()).toBeUndefined();
     vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_BASE_URL", undefined);
     expect(clientBaseUrl()).toBeUndefined();
+  });
+});
+
+describe("AI fallback env", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("aiEnabledFromEnv needs a key outside demo mode", () => {
+    expect(aiEnabledFromEnv({})).toBe(false);
+    expect(aiEnabledFromEnv({ DATABASE_URL: "file:./dev.db" })).toBe(false);
+    expect(aiEnabledFromEnv({ DATABASE_URL: "file:./dev.db", ANTHROPIC_API_KEY: "   " })).toBe(false);
+    expect(aiEnabledFromEnv({ ANTHROPIC_API_KEY: "k" })).toBe(false);
+    expect(
+      aiEnabledFromEnv({ ANTHROPIC_API_KEY: "k", DATABASE_URL: "file:./dev.db", NEXT_PUBLIC_DEMO_MODE: "true" }),
+    ).toBe(false);
+    expect(aiEnabledFromEnv({ ANTHROPIC_API_KEY: "k", DATABASE_URL: "file:./dev.db" })).toBe(true);
+  });
+
+  it("aiDailyCapFromEnv defaults to 300 and clamps to 1-2000", () => {
+    expect(aiDailyCapFromEnv({})).toBe(300);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: "" })).toBe(300);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: "0" })).toBe(1);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: "99999" })).toBe(2000);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: "abc" })).toBe(300);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: "12.5" })).toBe(300);
+    expect(aiDailyCapFromEnv({ AI_DAILY_CAP: " 50 " })).toBe(50);
+    expect(AI_PER_IP_DAILY).toBe(20);
+  });
+
+  it("clientAiEnabled reads only the build flag", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_AI", undefined);
+    vi.stubEnv("ANTHROPIC_API_KEY", "k");
+    expect(clientAiEnabled()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_AI", "true");
+    expect(clientAiEnabled()).toBe(true);
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_AI", "false");
+    expect(clientAiEnabled()).toBe(false);
   });
 });

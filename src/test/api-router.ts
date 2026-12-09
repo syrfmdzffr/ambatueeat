@@ -32,6 +32,7 @@ import * as meRoute from "@/app/api/auth/me/route";
 import * as insightsRoute from "@/app/api/insights/route";
 import * as kitchenStatsRoute from "@/app/api/kitchen-stats/route";
 import * as pairsRoute from "@/app/api/pairs/route";
+import * as assistantRoute from "@/app/api/assistant/route";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
@@ -71,6 +72,7 @@ const routes: [RegExp, RouteModule][] = [
   [/^\/api\/insights$/, insightsRoute],
   [/^\/api\/kitchen-stats$/, kitchenStatsRoute],
   [/^\/api\/pairs$/, pairsRoute],
+  [/^\/api\/assistant$/, assistantRoute],
 ];
 
 /** Calls the route handler for `req` (404 for an unknown path, 405 for a method it lacks). */

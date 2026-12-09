@@ -351,4 +351,51 @@ describe("PrismaStore", () => {
       expect(events.filter((e) => e.type === "bill.changed")).toHaveLength(1);
     });
   });
+
+  describe("AI usage", () => {
+    const quiet = { bus: { publish() {}, subscribe: () => () => {} } };
+
+    it("reserveAiCall enforces both caps", async () => {
+      const prisma = freshClient();
+      const store = new PrismaStore(prisma, quiet);
+      const day = "2026-12-09";
+      expect(await store.reserveAiCall(day, "ip-a", 2, 3)).toBe(true);
+      expect(await store.reserveAiCall(day, "ip-a", 2, 3)).toBe(true);
+      expect(await store.reserveAiCall(day, "ip-a", 2, 3)).toBe(false);
+      expect(await store.reserveAiCall(day, "ip-b", 2, 3)).toBe(true);
+      expect(await store.reserveAiCall(day, "ip-b", 2, 3)).toBe(false); // global reached
+      // A refusal counts nothing.
+      const rows = await prisma.aiUsage.findMany({ where: { day }, orderBy: { key: "asc" } });
+      expect(rows.map((r) => [r.key, r.count])).toEqual([
+        ["global", 3],
+        ["ip:ip-a", 2],
+        ["ip:ip-b", 1],
+      ]);
+      // The next day is fresh.
+      expect(await store.reserveAiCall("2026-12-10", "ip-a", 2, 3)).toBe(true);
+    });
+
+    it("deletes rows older than 2 days", async () => {
+      const prisma = freshClient();
+      const store = new PrismaStore(prisma, quiet);
+      await store.reserveAiCall("2026-12-06", "ip-a", 20, 300);
+      await store.reserveAiCall("2026-12-07", "ip-a", 20, 300);
+      await store.reserveAiCall("2026-12-09", "ip-a", 20, 300);
+      const days = [...new Set((await prisma.aiUsage.findMany()).map((r) => r.day))].sort();
+      expect(days).toEqual(["2026-12-07", "2026-12-09"]);
+    });
+
+    it("the global cap is shared across store instances", async () => {
+      const url = dbs.freshUrl();
+      const a = new PrismaStore(dbs.clientOn(url), quiet);
+      const b = new PrismaStore(dbs.clientOn(url), quiet);
+      const day = "2026-12-09";
+      const results = await Promise.all(
+        Array.from({ length: 10 }, (_, n) => (n % 2 ? a : b).reserveAiCall(day, `ip-${n % 3}`, 20, 4)),
+      );
+      expect(results.filter(Boolean)).toHaveLength(4);
+      const global = await dbs.clientOn(url).aiUsage.findUnique({ where: { day_key: { day, key: "global" } } });
+      expect(global?.count).toBe(4);
+    });
+  });
 });
