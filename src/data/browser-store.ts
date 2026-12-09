@@ -1,6 +1,7 @@
 // Demo-mode DataStore: in memory, mirrored to localStorage, seeded from buildSeed.
 // Touches no browser globals at import time; storage is resolved in the constructor.
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
+import { mytDayStart } from "@/domain/myt";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
@@ -19,7 +20,7 @@ import type {
   TableSession,
 } from "@/domain/types";
 import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
-import { buildSeed, mytDayStart, type SeedData } from "./seed";
+import { buildSeed, type SeedData } from "./seed";
 import { StoreError, splitOrThrow, type DataStore, type OrderFilter, type SessionView } from "./store";
 
 // The key stays fixed across versions so old data is overwritten, not orphaned; the `version`

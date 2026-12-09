@@ -1,3 +1,4 @@
+import { MYT_OFFSET_MS, mytDayStart } from "@/domain/myt";
 import { formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import type {
@@ -25,8 +26,6 @@ export interface SeedData {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-/** The restaurant runs on Malaysia time (UTC+8, no DST), whatever the machine's zone. */
-const MYT_OFFSET = 8 * HOUR;
 const HISTORY_DAYS = 30;
 
 // ---------------------------------------------------------------------------
@@ -427,11 +426,6 @@ function qrToken(rng: Rng): string {
   return s;
 }
 
-/** UTC timestamp of midnight, Malaysia time, on the day containing `t`. */
-export function mytDayStart(t: number): number {
-  return Math.floor((t + MYT_OFFSET) / DAY) * DAY - MYT_OFFSET;
-}
-
 function iso(t: number): string {
   return new Date(t).toISOString();
 }
@@ -562,7 +556,7 @@ export function buildSeed(now: Date, rngSeed = 42): SeedData {
   // History: served orders over the last 30 days, up to now.
   for (let d = HISTORY_DAYS; d >= 0; d--) {
     const dayStart = today - d * DAY;
-    const weekday = new Date(dayStart + MYT_OFFSET).getUTCDay();
+    const weekday = new Date(dayStart + MYT_OFFSET_MS).getUTCDay();
     const weekend = weekday === 0 || weekday === 6;
     const dayVolume = WEEKDAY_ORDERS_PER_DAY * (weekend ? WEEKEND_FACTOR : 1) * (0.85 + rng() * 0.3);
 
