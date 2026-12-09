@@ -36,7 +36,9 @@ export async function POST(request: Request): Promise<Response> {
   if (password.length > PASSWORD_MAX_CHARS) return errorResponse("BAD_REQUEST");
 
   const keys = loginKeys(employeeId, request);
-  const wait = loginLimiter.retryAfterSec(keys);
+  // Counts this attempt now, before the slow bcrypt compare, so a burst of parallel guesses is
+  // limited like a sequence of them. A success or an internal error takes it back.
+  const wait = loginLimiter.reserve(keys);
   if (wait > 0) return authError("RATE_LIMITED", 429, { "Retry-After": String(wait) });
 
   try {
@@ -44,11 +46,9 @@ export async function POST(request: Request): Promise<Response> {
     const creds = await store.getStaffCredentials(normalizeStaffId(employeeId));
     // Exactly one bcrypt compare whatever the case, so timing does not reveal which IDs exist.
     const ok = await checkPassword(password, creds?.passwordHash ?? null);
-    if (!creds || !ok) {
-      loginLimiter.fail(keys);
-      return authError("INVALID_LOGIN", 401);
-    }
+    if (!creds || !ok) return authError("INVALID_LOGIN", 401);
     loginLimiter.clear(keys[0]);
+    loginLimiter.release(keys.slice(1));
     const iat = Math.floor(Date.now() / 1000);
     const token = signSession({ sub: creds.employee.id, epoch: creds.sessionEpoch, iat, exp: iat + SESSION_TTL_SEC }, secret);
     const { id, name, role } = creds.employee;
@@ -58,6 +58,7 @@ export async function POST(request: Request): Promise<Response> {
       { headers: { "Cache-Control": "no-store", "Set-Cookie": sessionCookie(token) } },
     );
   } catch (e) {
+    loginLimiter.release(keys);
     console.error("[api] login failed", e);
     return errorResponse("INTERNAL");
   }

@@ -50,6 +50,27 @@ describe("login rate limit", () => {
     expect(l.retryAfterSec(["id:emp-aina", "ip:9.9.9.9"])).toBeGreaterThan(0);
   });
 
+  it("reserve counts the attempt up front and refuses once a key is over", () => {
+    const { l } = limiter();
+    const keys = ["id:emp-aina", "ip:1.2.3.4"];
+    for (let i = 0; i < 5; i++) expect(l.reserve(keys)).toBe(0);
+    expect(l.reserve(keys)).toBe(WINDOW / 1000);
+    // A refused reservation is not counted: releasing the five frees the ID again.
+    l.release(keys);
+    expect(l.reserve(keys)).toBe(0);
+  });
+
+  it("release takes back one attempt and never goes below zero", () => {
+    const { l } = limiter();
+    const keys = ["ip:1.2.3.4"];
+    for (let i = 0; i < 20; i++) l.reserve(keys);
+    expect(l.retryAfterSec(keys)).toBeGreaterThan(0);
+    l.release(keys);
+    expect(l.retryAfterSec(keys)).toBe(0);
+    l.release(["ip:9.9.9.9"]);
+    expect(l.retryAfterSec(["ip:9.9.9.9"])).toBe(0);
+  });
+
   it("loginKeys normalises the id and takes the first forwarded IP", () => {
     const req = (headers: Record<string, string>) => new Request("http://localhost/api/auth/login", { headers });
     expect(loginKeys(" Emp-Aina ", req({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }))).toEqual([

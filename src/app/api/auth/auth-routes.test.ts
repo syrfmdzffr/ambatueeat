@@ -149,6 +149,20 @@ describe("auth routes", () => {
     expect((await login("emp-aina", PASSWORD, ip)).status).toBe(200);
   });
 
+  it("parallel guesses are limited too: an attempt counts before its password is checked", async () => {
+    const ip = { "x-forwarded-for": "203.0.113.10" };
+    const statuses = (await Promise.all(Array.from({ length: 12 }, () => login("emp-aina", "wrong horse", ip)))).map(
+      (r) => r.status,
+    );
+    expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+  });
+
+  it("a successful sign-in does not count against the IP", async () => {
+    const ip = { "x-forwarded-for": "203.0.113.11" };
+    for (let i = 0; i < 25; i++) expect((await login("emp-aina", PASSWORD, ip)).status).toBe(200);
+  });
+
   it("missing SESSION_SECRET fails closed", async () => {
     const good = await login("emp-asyraf", PASSWORD);
     const cookie = cookieOf(good);

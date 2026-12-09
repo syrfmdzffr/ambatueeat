@@ -7,6 +7,14 @@ export interface LoginLimiter {
   retryAfterSec(keys: string[]): number;
   /** Counts one failed attempt against each key. */
   fail(keys: string[]): void;
+  /**
+   * Seconds to wait when any key is over its limit (nothing is counted then); otherwise counts one
+   * attempt against each key and returns 0. Counting before the password is checked means parallel
+   * guesses cannot all slip in while the first ones are still being hashed.
+   */
+  reserve(keys: string[]): number;
+  /** Takes back one counted attempt per key (a sign-in that succeeded or could not be checked). */
+  release(keys: string[]): void;
   /** Forgets one key's failures (a successful sign-in clears its ID). */
   clear(key: string): void;
   /** Forgets everything. For tests. */
@@ -37,26 +45,44 @@ export function createLoginLimiter(rules: LimitRule[], now: () => number = () =>
     return entry;
   }
 
+  function retryAfterSec(keys: string[]): number {
+    const at = now();
+    let wait = 0;
+    for (const key of keys) {
+      const rule = ruleOf(key);
+      const entry = rule && entryOf(key, at);
+      if (rule && entry && entry.count >= rule.max) wait = Math.max(wait, Math.ceil((entry.resetAt - at) / 1000));
+    }
+    return wait;
+  }
+
+  function fail(keys: string[]): void {
+    const at = now();
+    if (counts.size > SWEEP_AT) for (const key of [...counts.keys()]) entryOf(key, at);
+    for (const key of keys) {
+      const rule = ruleOf(key);
+      if (!rule) continue;
+      const entry = entryOf(key, at);
+      if (entry) entry.count++;
+      else counts.set(key, { count: 1, resetAt: at + rule.windowMs });
+    }
+  }
+
   return {
-    retryAfterSec(keys) {
-      const at = now();
-      let wait = 0;
-      for (const key of keys) {
-        const rule = ruleOf(key);
-        const entry = rule && entryOf(key, at);
-        if (rule && entry && entry.count >= rule.max) wait = Math.max(wait, Math.ceil((entry.resetAt - at) / 1000));
-      }
+    retryAfterSec,
+    fail,
+    reserve(keys) {
+      const wait = retryAfterSec(keys);
+      if (wait === 0) fail(keys);
       return wait;
     },
-    fail(keys) {
+    release(keys) {
       const at = now();
-      if (counts.size > SWEEP_AT) for (const key of [...counts.keys()]) entryOf(key, at);
       for (const key of keys) {
-        const rule = ruleOf(key);
-        if (!rule) continue;
         const entry = entryOf(key, at);
-        if (entry) entry.count++;
-        else counts.set(key, { count: 1, resetAt: at + rule.windowMs });
+        if (!entry) continue;
+        if (entry.count <= 1) counts.delete(key);
+        else entry.count--;
       }
     },
     clear(key) {
@@ -76,10 +102,11 @@ export const LOGIN_LIMITS: LimitRule[] = [
   { prefix: "ip", max: 20, windowMs: WINDOW_MS },
 ];
 
-const cache = globalThis as unknown as { __ambatueeatLoginLimiter?: LoginLimiter };
+// Versioned: a dev-server reload must not reuse a limiter built by older code without reserve().
+const cache = globalThis as unknown as { __ambatueeatLoginLimiterV2?: LoginLimiter };
 
 /** The process-wide limiter, kept on globalThis so dev-server reloads keep the counts. */
-export const loginLimiter: LoginLimiter = (cache.__ambatueeatLoginLimiter ??= createLoginLimiter(LOGIN_LIMITS));
+export const loginLimiter: LoginLimiter = (cache.__ambatueeatLoginLimiterV2 ??= createLoginLimiter(LOGIN_LIMITS));
 
 /** The submitted staff ID as compared everywhere: trimmed and lowercased. */
 export function normalizeStaffId(employeeId: string): string {
