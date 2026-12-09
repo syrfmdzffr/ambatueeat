@@ -54,7 +54,23 @@ export interface DataStore {
   listOrders(filter?: OrderFilter): Promise<Order[]>;
 }
 
-export type StoreErrorCode = "EMPTY_CART" | "PROMO_INVALID" | "BAD_TRANSITION" | "NOT_FOUND";
+/**
+ * BAD_REQUEST is raised by the HTTP layer (malformed body or query) and rebuilt by HttpStore;
+ * the stores themselves never throw it.
+ */
+export const STORE_ERROR_CODES = [
+  "EMPTY_CART",
+  "PROMO_INVALID",
+  "BAD_TRANSITION",
+  "NOT_FOUND",
+  "BAD_REQUEST",
+] as const;
+
+export type StoreErrorCode = (typeof STORE_ERROR_CODES)[number];
+
+export function isStoreErrorCode(v: unknown): v is StoreErrorCode {
+  return typeof v === "string" && (STORE_ERROR_CODES as readonly string[]).includes(v);
+}
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;

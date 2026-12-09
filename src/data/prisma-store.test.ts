@@ -1,60 +1,19 @@
 // @vitest-environment node
 // Runs the shared DataStore contract against PrismaStore on real SQLite files.
 // The schema is pushed and seeded once into a template file; each case gets its own copy.
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { PrismaClient } from "@/generated/prisma/client";
-import { createPrismaClient } from "./prisma-client";
+import { createTestDatabases } from "@/test/sqlite-db";
 import { PrismaStore, seedDatabase } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
 import type { AppEvent } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 
-const root = path.resolve(__dirname, "../..");
-let dir = "";
-let template = "";
-let caseNo = 0;
-const open: PrismaClient[] = [];
+const dbs = createTestDatabases("ambatueeat-prisma-");
+const freshClient = () => dbs.freshClient();
 
-function pushSchema(file: string): void {
-  execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "db", "push"], {
-    cwd: root,
-    env: { ...process.env, DATABASE_URL: `file:${file}` },
-    stdio: "pipe",
-  });
-}
-
-/** A client on a fresh copy of the seeded template database. */
-function freshClient(): PrismaClient {
-  const file = path.join(dir, `case-${++caseNo}.db`);
-  copyFileSync(template, file);
-  const prisma = createPrismaClient(`file:${file}`);
-  open.push(prisma);
-  return prisma;
-}
-
-beforeAll(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "ambatueeat-prisma-"));
-  template = path.join(dir, "template.db");
-  pushSchema(template);
-  const prisma = createPrismaClient(`file:${template}`);
-  try {
-    await seedDatabase(prisma, new Date());
-  } finally {
-    await prisma.$disconnect();
-  }
-}, 60_000);
-
-afterEach(async () => {
-  await Promise.all(open.splice(0).map((p) => p.$disconnect()));
-});
-
-afterAll(() => {
-  if (dir) rmSync(dir, { recursive: true, force: true });
-});
+beforeAll(() => dbs.setup(), 60_000);
+afterEach(() => dbs.disconnectAll());
+afterAll(() => dbs.cleanup());
 
 runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()));
 
