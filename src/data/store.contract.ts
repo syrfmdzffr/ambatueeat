@@ -96,16 +96,10 @@ const newPromo = (patch: Partial<PromotionInput> = {}): PromotionInput => ({
   ...patch,
 });
 
-export interface ContractOptions {
-  /** Temporary: skips the admin cases for a store that does not have the admin methods yet. */
-  skipAdmin?: boolean;
-}
-
 export function runStoreContract(
   name: string,
   make: () => Promise<DataStore>,
   fixtures: ContractFixtures,
-  options: ContractOptions = {},
 ): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
@@ -588,7 +582,7 @@ export function runStoreContract(
       });
     });
 
-    (options.skipAdmin ? describe.skip : describe)("admin", () => {
+    describe("admin", () => {
       it("categories: create, update and list in sort order", async () => {
         const store = await make();
         const created = await store.createCategory({ nameEn: " Desserts ", nameBm: "Pencuci mulut", sortOrder: 5 });

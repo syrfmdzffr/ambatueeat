@@ -21,7 +21,7 @@ export async function POST(request: Request): Promise<Response> {
   if (isDemoMode()) return errorResponse("NOT_FOUND");
   const secret = sessionSecret();
   if (secret === null) return authError("AUTH_NOT_CONFIGURED", 503);
-  if (!isJsonWriteOrNoBody(request)) return errorResponse("BAD_REQUEST");
+  if (!(await isJsonWriteOrNoBody(request))) return errorResponse("BAD_REQUEST");
 
   let employeeId: string;
   let password: string;

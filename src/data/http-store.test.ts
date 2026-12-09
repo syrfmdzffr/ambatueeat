@@ -17,63 +17,32 @@ vi.mock("./server-store", () => ({
   },
 }));
 
-import * as menuRoute from "@/app/api/menu/route";
-import * as itemAvailabilityRoute from "@/app/api/items/[id]/availability/route";
-import * as tablesRoute from "@/app/api/tables/route";
-import * as promosRoute from "@/app/api/promos/route";
-import * as sessionsRoute from "@/app/api/sessions/route";
-import * as sessionRoute from "@/app/api/sessions/[id]/route";
-import * as participantsRoute from "@/app/api/sessions/[id]/participants/route";
-import * as cartRoute from "@/app/api/sessions/[id]/cart/route";
-import * as ordersRoute from "@/app/api/orders/route";
-import * as orderRoute from "@/app/api/orders/[id]/route";
-import * as payRoute from "@/app/api/orders/[id]/pay/route";
-import * as statusRoute from "@/app/api/orders/[id]/status/route";
-import * as sharesRoute from "@/app/api/orders/[id]/shares/route";
-import * as billSharePayRoute from "@/app/api/bill-shares/[id]/pay/route";
+import { dispatchApi } from "@/test/api-router";
 import { HttpStore } from "./http-store";
 import { PrismaStore } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
 
-type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
-type RouteModule = Partial<Record<"GET" | "POST" | "PUT", Handler>>;
+/**
+ * The session cookie routeFetch adds, as the browser would once signed in: "owner" signs every
+ * request as the current first Owner in the server database (the contract promotes and demotes
+ * Owners, and the role is re-read on each request), a cookie string is sent as is, null sends none.
+ */
+const browser = { cookie: "owner" as string | null };
 
-// Pattern -> module, mirroring the file system under src/app/api.
-const routes: [RegExp, RouteModule][] = [
-  [/^\/api\/menu$/, menuRoute],
-  [/^\/api\/items\/([^/]+)\/availability$/, itemAvailabilityRoute],
-  [/^\/api\/tables$/, tablesRoute],
-  [/^\/api\/promos$/, promosRoute],
-  [/^\/api\/sessions$/, sessionsRoute],
-  [/^\/api\/sessions\/([^/]+)$/, sessionRoute],
-  [/^\/api\/sessions\/([^/]+)\/participants$/, participantsRoute],
-  [/^\/api\/sessions\/([^/]+)\/cart$/, cartRoute],
-  [/^\/api\/orders$/, ordersRoute],
-  [/^\/api\/orders\/([^/]+)$/, orderRoute],
-  [/^\/api\/orders\/([^/]+)\/pay$/, payRoute],
-  [/^\/api\/orders\/([^/]+)\/status$/, statusRoute],
-  [/^\/api\/orders\/([^/]+)\/shares$/, sharesRoute],
-  [/^\/api\/bill-shares\/([^/]+)\/pay$/, billSharePayRoute],
-];
+async function cookieFor(setting: string): Promise<string> {
+  if (setting !== "owner") return setting;
+  const owner = await serverClient?.employee.findFirst({ where: { role: "Owner" }, orderBy: { name: "asc" } });
+  return staffCookie(owner?.id ?? "emp-asyraf");
+}
 
 /**
  * A fetch that dispatches to the route handlers like the Next.js router would. Every request
- * carries the Owner's session cookie, as the browser would once signed in.
+ * carries the `browser.cookie` session unless it sets its own.
  */
 async function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  if (!headers.has("cookie")) headers.set("cookie", staffCookie("emp-asyraf"));
-  const req = new Request(new URL(String(input), "http://localhost"), { ...init, headers });
-  const { pathname } = new URL(req.url);
-  for (const [pattern, mod] of routes) {
-    const m = pattern.exec(pathname);
-    if (!m) continue;
-    const handler = mod[req.method as "GET" | "POST" | "PUT"];
-    if (!handler) return new Response(null, { status: 405 });
-    // Every dynamic segment under /api is named [id]; routes without one ignore params.
-    return handler(req, { params: Promise.resolve({ id: decodeURIComponent(m[1] ?? "") }) });
-  }
-  return new Response(null, { status: 404 });
+  if (!headers.has("cookie") && browser.cookie !== null) headers.set("cookie", await cookieFor(browser.cookie));
+  return dispatchApi(new Request(new URL(String(input), "http://localhost"), { ...init, headers }));
 }
 
 const dbs = createTestDatabases("ambatueeat-http-");
@@ -87,11 +56,13 @@ beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", TEST_SESSION_SECRET);
   vi.stubGlobal("fetch", vi.fn(routeFetch));
   server.calls = 0;
+  browser.cookie = "owner";
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   server.store = null;
+  serverClient = null;
   await dbs.disconnectAll();
 });
 afterAll(() => dbs.cleanup());
@@ -115,8 +86,6 @@ runStoreContract(
       await serverClient!.item.update({ where: { id: itemId }, data: { priceSen } });
     },
   },
-  // re-enabled in Task 5
-  { skipAdmin: true },
 );
 
 const json = (body: unknown) => ({
@@ -251,6 +220,34 @@ describe("API routes", () => {
 });
 
 describe("HttpStore", () => {
+  it("HttpStore surfaces FORBIDDEN and UNAUTHENTICATED as StoreErrors", async () => {
+    useFreshServerStore();
+    const store = new HttpStore();
+    const [category] = await store.listCategories();
+    browser.cookie = staffCookie("emp-aina");
+    await expect(
+      store.createItem({
+        categoryId: category.id,
+        nameEn: "Nasi Kerabu",
+        nameBm: "Nasi Kerabu",
+        descEn: "",
+        descBm: "",
+        priceSen: 1290,
+        imageUrl: null,
+        halal: true,
+        spiceLevel: 1,
+        allergens: [],
+        prepTargetMin: 10,
+        available: true,
+      }),
+    ).rejects.toMatchObject({ name: "StoreError", code: "FORBIDDEN" });
+    browser.cookie = null;
+    await expect(store.pageOrders({}, { offset: 0, limit: 20 })).rejects.toMatchObject({
+      name: "StoreError",
+      code: "UNAUTHENTICATED",
+    });
+  });
+
   it("rebuilds StoreError from an error body and throws plain errors otherwise", async () => {
     const respond = (status: number, body: string) =>
       vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
@@ -274,17 +271,20 @@ describe("HttpStore", () => {
     const store = new HttpStore("https://pos.example");
     await store.getTableByToken("a b/c");
     await store.listOrders({ statuses: ["New", "Cooking"], since: "2026-12-09T00:00:00.000Z" });
+    await store.listOrders({ statuses: ["Served"], until: "2026-12-10T00:00:00.000Z" });
     await store.getOrder("A/1");
     await store.listOrders({ sessionId: "s 1" });
     await store.listBillShares("A/1");
     await store.payBillShare("share/1");
     expect(await store.listOrders({ statuses: [] })).toEqual([]);
     expect(await store.listOrders({ since: "yesterday" })).toEqual([]);
+    expect(await store.listOrders({ until: "tomorrow" })).toEqual([]);
     expect(await store.findPromo("  ")).toBeNull();
     const urls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
     expect(urls).toEqual([
       "https://pos.example/api/tables?token=a+b%2Fc",
       "https://pos.example/api/orders?status=New&status=Cooking&since=2026-12-09T00%3A00%3A00.000Z",
+      "https://pos.example/api/orders?status=Served&until=2026-12-10T00%3A00%3A00.000Z",
       "https://pos.example/api/orders/A%2F1",
       "https://pos.example/api/orders?session=s+1",
       "https://pos.example/api/orders/A%2F1/shares",

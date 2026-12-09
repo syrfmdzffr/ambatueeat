@@ -6,12 +6,10 @@ import {
   handleApi,
   handleStaffApi,
   optionalString,
-  parseOrderStatus,
-  parseSince,
+  parseOrderFilter,
   readBody,
   requireString,
 } from "@/data/api-route";
-import type { OrderFilter } from "@/data/store";
 import { ACTIVE_ORDER_STATUSES } from "@/domain/order-status";
 import type { Permission } from "@/domain/permissions";
 
@@ -24,24 +22,10 @@ function permissionFor(params: URLSearchParams): Permission {
   return activeOnly && !ranged ? "orders" : "history";
 }
 
-function filterOf(params: URLSearchParams): OrderFilter {
-  const filter: OrderFilter = {};
-  const statuses = params.getAll("status");
-  if (statuses.length > 0) filter.statuses = statuses.map(parseOrderStatus);
-  const since = parseSince(params.get("since"));
-  if (since !== undefined) filter.since = since;
-  const until = parseSince(params.get("until"), "until");
-  if (until !== undefined) filter.until = until;
-  // Present but empty matches nothing, as in the stores.
-  const session = params.get("session");
-  if (session !== null) filter.sessionId = session;
-  return filter;
-}
-
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
-  if (params.has("session")) return handleApi(async (store) => store.listOrders(filterOf(params)));
-  return handleStaffApi(request, permissionFor(params), async (store) => store.listOrders(filterOf(params)));
+  if (params.has("session")) return handleApi(async (store) => store.listOrders(parseOrderFilter(params)));
+  return handleStaffApi(request, permissionFor(params), async (store) => store.listOrders(parseOrderFilter(params)));
 }
 
 export async function POST(request: Request): Promise<Response> {

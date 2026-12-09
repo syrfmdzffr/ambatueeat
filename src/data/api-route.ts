@@ -4,12 +4,19 @@
 // `{ error: code }` with the status from errorResponse.
 import { connection } from "next/server";
 import { readStaff, type StaffMember } from "@/auth/staff-session";
+import type {
+  CategoryInput,
+  EmployeeInput,
+  ItemInput,
+  PromotionInput,
+  TableInput,
+} from "@/domain/admin-input";
 import { MAX_QTY, isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import { can, type Permission } from "@/domain/permissions";
-import type { OrderStatus, SplitMethod } from "@/domain/types";
+import type { OrderStatus, Role, SplitMethod } from "@/domain/types";
 import { isDemoMode, sessionSecret } from "@/lib/env";
 import { getServerStore, type ServerStore } from "./server-store";
-import { StoreError, type StoreErrorCode } from "./store";
+import { StoreError, checkPage, type OrderFilter, type StoreErrorCode } from "./store";
 
 const ORDER_STATUSES: readonly OrderStatus[] = [
   "PendingPayment",
@@ -71,12 +78,19 @@ const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /**
  * CSRF second line (after SameSite=Lax): a write with a body must say application/json, which a
  * plain cross-site HTML form cannot send without a CORS preflight. A write with no body passes.
+ * Next.js hands route handlers a body stream even for a request sent without one, so a write with
+ * no Content-Type is read (from a clone) to tell an empty body from a bare one.
  */
-export function isJsonWriteOrNoBody(request: Request): boolean {
+export async function isJsonWriteOrNoBody(request: Request): Promise<boolean> {
   if (!WRITE_METHODS.has(request.method.toUpperCase())) return true;
   const type = request.headers.get("content-type");
-  if (type === null) return request.body === null;
-  return type.split(";")[0].trim().toLowerCase() === "application/json";
+  if (type !== null) return type.split(";")[0].trim().toLowerCase() === "application/json";
+  if (request.body === null) return true;
+  try {
+    return (await request.clone().arrayBuffer()).byteLength === 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -92,7 +106,7 @@ export async function handleStaffApi(
 ): Promise<Response> {
   await connection();
   if (isDemoMode()) return errorResponse("NOT_FOUND");
-  if (!isJsonWriteOrNoBody(request)) return errorResponse("BAD_REQUEST");
+  if (!(await isJsonWriteOrNoBody(request))) return errorResponse("BAD_REQUEST");
   return respond(async () => {
     const store = await getServerStore();
     const staff = await readStaff(request, store, sessionSecret(), new Date());
@@ -187,4 +201,101 @@ export function requireQuery(url: URL, key: string): string {
   const v = url.searchParams.get(key);
   if (v === null || v.trim() === "") throw badRequest(`${key} is required`);
   return v;
+}
+
+/** Order filters from a query: `status` (repeatable), `since`, `until` and `session`. */
+export function parseOrderFilter(params: URLSearchParams): OrderFilter {
+  const filter: OrderFilter = {};
+  const statuses = params.getAll("status");
+  if (statuses.length > 0) filter.statuses = statuses.map(parseOrderStatus);
+  const since = parseSince(params.get("since"));
+  if (since !== undefined) filter.since = since;
+  const until = parseSince(params.get("until"), "until");
+  if (until !== undefined) filter.until = until;
+  // Present but empty matches nothing, as in the stores.
+  const session = params.get("session");
+  if (session !== null) filter.sessionId = session;
+  return filter;
+}
+
+function queryInt(url: URL, key: string, fallback: number): number {
+  const v = url.searchParams.get(key);
+  if (v === null || v === "") return fallback;
+  if (!/^-?\d+$/.test(v)) throw badRequest(`${key} must be a whole number`);
+  return Number(v);
+}
+
+/** `offset` (default 0) and `limit` (default 20) from the query; BAD_REQUEST outside the store's bounds. */
+export function parsePage(url: URL): { offset: number; limit: number } {
+  const page = { offset: queryInt(url, "offset", 0), limit: queryInt(url, "limit", 20) };
+  checkPage(page);
+  return page;
+}
+
+// ---------------------------------------------------------------------------
+// Admin inputs. These readers check JSON types only; the stores apply the domain rules
+// (src/domain/admin-input.ts), so demo and real mode refuse the same values.
+
+function requireNumber(body: Record<string, unknown>, key: string): number {
+  const v = body[key];
+  if (typeof v !== "number" || !Number.isFinite(v)) throw badRequest(`${key} must be a number`);
+  return v;
+}
+
+function nullableNumber(body: Record<string, unknown>, key: string): number | null {
+  return body[key] === null || body[key] === undefined ? null : requireNumber(body, key);
+}
+
+function requireStringArray(body: Record<string, unknown>, key: string): string[] {
+  const v = body[key];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw badRequest(`${key} must be a list of strings`);
+  return v;
+}
+
+export function readCategoryInput(body: Record<string, unknown>): CategoryInput {
+  return {
+    nameEn: requireString(body, "nameEn"),
+    nameBm: requireString(body, "nameBm"),
+    sortOrder: requireNumber(body, "sortOrder"),
+  };
+}
+
+export function readItemInput(body: Record<string, unknown>): ItemInput {
+  return {
+    categoryId: requireString(body, "categoryId"),
+    nameEn: requireString(body, "nameEn"),
+    nameBm: requireString(body, "nameBm"),
+    descEn: optionalString(body, "descEn") ?? "",
+    descBm: optionalString(body, "descBm") ?? "",
+    priceSen: requireNumber(body, "priceSen"),
+    imageUrl: optionalString(body, "imageUrl") ?? null,
+    halal: requireBoolean(body, "halal"),
+    spiceLevel: requireNumber(body, "spiceLevel") as ItemInput["spiceLevel"],
+    allergens: requireStringArray(body, "allergens"),
+    prepTargetMin: requireNumber(body, "prepTargetMin"),
+    available: requireBoolean(body, "available"),
+  };
+}
+
+export function readTableInput(body: Record<string, unknown>): TableInput {
+  return { name: requireString(body, "name") };
+}
+
+export function readPromotionInput(body: Record<string, unknown>): PromotionInput {
+  return {
+    code: requireString(body, "code"),
+    percent: requireNumber(body, "percent"),
+    validFrom: requireString(body, "validFrom"),
+    validTo: requireString(body, "validTo"),
+    active: requireBoolean(body, "active"),
+  };
+}
+
+export function readEmployeeInput(body: Record<string, unknown>): EmployeeInput {
+  return {
+    name: requireString(body, "name"),
+    role: requireString(body, "role") as Role,
+    type: requireString(body, "type") as EmployeeInput["type"],
+    hourlyRateSen: nullableNumber(body, "hourlyRateSen"),
+  };
 }
