@@ -13,7 +13,8 @@ import { useBus, useStore } from "@/data/store-provider";
 import type { BillShare, Category, DiningTable, Item, Order, TableSession } from "@/domain/types";
 import { t } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
-import { clientPaymentKind } from "@/lib/env";
+import { DEMO_TABLE_ID, ensureCoDiners, startCoDinerAutoPay } from "@/demo/co-diners";
+import { clientPaymentKind, isDemoMode } from "@/lib/env";
 import type { AppEvent } from "@/realtime/events";
 import { DinerContext, tableLabel, type DinerState } from "./diner-context";
 import { JoinForm } from "./join-form";
@@ -51,11 +52,23 @@ async function loadSession(store: DataStore, table: DiningTable, sessionId: stri
   return { table, session: view.session, view, items, categories, orders, sharesByOrder };
 }
 
+/** Demo mode's demo table has simulated co-diners (see src/demo/co-diners.ts). */
+function hasCoDiners(table: DiningTable): boolean {
+  return isDemoMode() && table.id === DEMO_TABLE_ID;
+}
+
+/** The table's open session (a new one when the last closed), with the demo co-diners in it. */
+async function openTableSession(store: DataStore, table: DiningTable): Promise<TableSession> {
+  const session = await store.openSession(table.id);
+  if (hasCoDiners(table)) await ensureCoDiners(store, session.id);
+  return session;
+}
+
 /** Steps 1-3: table by token, then its open session (a new one when the last closed). */
 async function loadTable(store: DataStore, tableToken: string): Promise<SessionData | null> {
   const table = await store.getTableByToken(tableToken);
   if (!table) return null;
-  const session = await store.openSession(table.id);
+  const session = await openTableSession(store, table);
   return loadSession(store, table, session.id);
 }
 
@@ -153,7 +166,7 @@ export function DinerShell({ tableToken, children }: { tableToken: string; child
   const startNewOrder = useCallback(async () => {
     if (!table) return reloadTable();
     // openSession gives a fresh session now that the old one is closed.
-    const session = await store.openSession(table.id);
+    const session = await openTableSession(store, table);
     await apply(() => loadSession(store, table, session.id));
   }, [apply, reloadTable, store, table]);
 
@@ -195,6 +208,13 @@ export function DinerShell({ tableToken, children }: { tableToken: string; child
         : null,
     [data, me, ended, tableToken, refresh, run],
   );
+
+  // Demo table: Zahid and Nabil pay their shares after the diner pays theirs.
+  const autoPay = state !== null && hasCoDiners(state.table) ? state.session.id : null;
+  useEffect(() => {
+    if (!autoPay) return;
+    return startCoDinerAutoPay({ store, bus, sessionId: autoPay });
+  }, [store, bus, autoPay]);
 
   if (loaded.kind === "loading") return <DinerLoading />;
   if (loaded.kind === "notFound") return <DinerFrame><TableNotFound /></DinerFrame>;

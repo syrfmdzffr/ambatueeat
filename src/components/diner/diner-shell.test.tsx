@@ -3,11 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserStore } from "@/data/browser-store";
 import { StoreContextProvider } from "@/data/store-provider";
 import { renderWithStore } from "@/test/render-diner";
+import { DEMO_TABLE_ID } from "@/demo/co-diners";
 import { DinerShell } from "./diner-shell";
 import { useDiner } from "./diner-context";
+import { MenuScreen } from "./menu-screen";
 import { DINER_NAME_KEY, PARTICIPANT_KEY } from "./use-participant";
 
 const nav = vi.hoisted(() => ({ pathname: "/t/x" }));
+vi.mock("@/lib/env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/env")>()),
+  isDemoMode: () => true,
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => nav.pathname,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), prefetch: vi.fn(), refresh: vi.fn() }),
@@ -210,5 +216,27 @@ describe("DinerShell", () => {
     expect(screen.getByLabelText("Your name")).toHaveValue("Aina");
     await joinAs("Aina");
     expect((await screen.findByTestId("menu-stub")).dataset.session).not.toBe(sessionId);
+  });
+
+  it("demo table shows You, Zahid and Nabil sharing the cart", async () => {
+    const r = renderWithStore(<div />);
+    const table = (await r.store.listTables()).find((t) => t.id === DEMO_TABLE_ID)!;
+    nav.pathname = `/t/${table.qrToken}`;
+    r.rerender(
+      <DinerShell tableToken={table.qrToken}>
+        <MenuScreen />
+      </DinerShell>,
+    );
+    await joinAs("Aina");
+    expect(await screen.findByText("3 people sharing this table's cart: You, Zahid, Nabil")).toBeInTheDocument();
+    // Zahid's Nasi Lemak and Teh Tarik, and Nabil's Nasi Lemak, are already in the cart.
+    const cart = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: /Cart/ });
+    expect(cart).toHaveTextContent("3");
+    const session = await r.store.openSession(table.id);
+    expect((await r.store.getSession(session.id)).participants.map((p) => p.displayName)).toEqual([
+      "Zahid",
+      "Nabil",
+      "Aina",
+    ]);
   });
 });
