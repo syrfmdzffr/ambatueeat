@@ -17,6 +17,7 @@ vi.mock("./server-store", () => ({
 }));
 
 import * as menuRoute from "@/app/api/menu/route";
+import * as itemAvailabilityRoute from "@/app/api/items/[id]/availability/route";
 import * as tablesRoute from "@/app/api/tables/route";
 import * as promosRoute from "@/app/api/promos/route";
 import * as sessionsRoute from "@/app/api/sessions/route";
@@ -37,6 +38,7 @@ type RouteModule = Partial<Record<"GET" | "POST" | "PUT", Handler>>;
 // Pattern -> module, mirroring the file system under src/app/api.
 const routes: [RegExp, RouteModule][] = [
   [/^\/api\/menu$/, menuRoute],
+  [/^\/api\/items\/([^/]+)\/availability$/, itemAvailabilityRoute],
   [/^\/api\/tables$/, tablesRoute],
   [/^\/api\/promos$/, promosRoute],
   [/^\/api\/sessions$/, sessionsRoute],
@@ -119,6 +121,15 @@ describe("API routes", () => {
     await bad("/api/sessions", json({}));
     await bad("/api/sessions", json([]));
     await bad("/api/sessions/s1/participants", json({ displayName: 42 }));
+    await bad("/api/sessions/s1/participants", json({ displayName: "   " }));
+    await bad("/api/sessions/s1/participants", json({ displayName: "n".repeat(41) }));
+    await bad("/api/sessions/s1/cart", { ...json({ participantId: "p", itemId: "i", qty: 100 }), method: "PUT" });
+    await bad("/api/sessions/s1/cart", { ...json({ participantId: "p", itemId: "i", qty: 1.5 }), method: "PUT" });
+    await bad("/api/sessions/s1/cart", {
+      ...json({ participantId: "p", itemId: "i", qty: 1, remarks: "r".repeat(201) }),
+      method: "PUT",
+    });
+    await bad("/api/items/i1/availability", { ...json({ available: "no" }), method: "PUT" });
     await bad("/api/sessions/s1/cart", { ...json({ participantId: "p", itemId: "i", qty: -1 }), method: "PUT" });
     await bad("/api/sessions/s1/cart", { ...json({ participantId: "p", itemId: "i", qty: "2" }), method: "PUT" });
     await bad("/api/sessions/s1/cart", { ...json({ participantId: "p", itemId: "i", qty: 1, remarks: 5 }), method: "PUT" });

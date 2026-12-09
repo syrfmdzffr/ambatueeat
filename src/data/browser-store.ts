@@ -1,6 +1,7 @@
 // Demo-mode DataStore: in memory, mirrored to localStorage, seeded from buildSeed.
 // Touches no browser globals at import time; storage is resolved in the constructor.
-import { canTransition, formatOrderId } from "@/domain/order-status";
+import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
+import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
 import type {
@@ -179,6 +180,13 @@ export class BrowserStore implements DataStore {
     return session;
   }
 
+  /** A session that can still be written to. */
+  private openSessionOf(s: DemoState, sessionId: string): TableSession {
+    const session = this.sessionOf(s, sessionId);
+    if (session.closedAt !== null) throw new StoreError("SESSION_CLOSED", `session ${sessionId}`);
+    return session;
+  }
+
   private orderOf(s: DemoState, orderId: string): Order {
     const order = s.orders.find((o) => o.id === orderId);
     if (!order) throw new StoreError("NOT_FOUND", `order ${orderId}`);
@@ -206,6 +214,14 @@ export class BrowserStore implements DataStore {
     return clone(this.load().items);
   }
 
+  async setItemAvailable(itemId: string, available: boolean): Promise<void> {
+    this.write((s) => {
+      const item = s.items.find((i) => i.id === itemId);
+      if (!item) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+      item.available = available;
+    });
+  }
+
   async listTables(): Promise<DiningTable[]> {
     return clone(this.load().tables);
   }
@@ -228,9 +244,11 @@ export class BrowserStore implements DataStore {
   }
 
   async joinSession(sessionId: string, displayName: string): Promise<Participant> {
+    const name = normalizeDisplayName(displayName);
+    if (name === null) throw new StoreError("BAD_REQUEST", "displayName must be 1-40 characters");
     const participant = this.write((s) => {
-      this.sessionOf(s, sessionId);
-      const participant: Participant = { id: randomId("part"), sessionId, displayName: displayName.trim() };
+      this.openSessionOf(s, sessionId);
+      const participant: Participant = { id: randomId("part"), sessionId, displayName: name };
       s.participants.push(participant);
       return clone(participant);
     });
@@ -255,26 +273,29 @@ export class BrowserStore implements DataStore {
     qty: number,
     remarks?: string,
   ): Promise<void> {
+    if (!isValidQty(qty)) throw new StoreError("BAD_REQUEST", "qty must be a whole number 0-99");
+    if (!isValidRemarks(remarks)) throw new StoreError("BAD_REQUEST", "remarks too long");
     this.write((s) => {
-      this.sessionOf(s, sessionId);
+      this.openSessionOf(s, sessionId);
       if (!s.participants.some((p) => p.id === participantId && p.sessionId === sessionId))
         throw new StoreError("NOT_FOUND", `participant ${participantId}`);
-      if (!s.items.some((i) => i.id === itemId)) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+      const item = s.items.find((i) => i.id === itemId);
+      if (!item) throw new StoreError("NOT_FOUND", `item ${itemId}`);
 
       const idx = s.cartLines.findIndex(
         (l) => l.sessionId === sessionId && l.participantId === participantId && l.itemId === itemId,
       );
-      const n = Math.floor(qty);
-      if (!(n > 0)) {
+      if (qty === 0) {
         if (idx >= 0) s.cartLines.splice(idx, 1);
         return;
       }
+      if (!item.available) throw new StoreError("ITEM_UNAVAILABLE", `item ${itemId}`);
       if (idx >= 0) {
         const line = s.cartLines[idx];
-        line.qty = n;
+        line.qty = qty;
         if (remarks !== undefined) line.remarks = remarks;
       } else {
-        s.cartLines.push({ sessionId, participantId, itemId, qty: n, remarks: remarks ?? "" });
+        s.cartLines.push({ sessionId, participantId, itemId, qty, remarks: remarks ?? "" });
       }
     });
     this.publish({ type: "cart.changed", sessionId });
@@ -287,7 +308,7 @@ export class BrowserStore implements DataStore {
 
   async createOrder(sessionId: string, promoCode?: string): Promise<Order> {
     const order = this.write((s) => {
-      const session = this.sessionOf(s, sessionId);
+      const session = this.openSessionOf(s, sessionId);
       const lines = s.cartLines.filter((l) => l.sessionId === sessionId);
       if (lines.length === 0) throw new StoreError("EMPTY_CART");
 
@@ -301,6 +322,7 @@ export class BrowserStore implements DataStore {
       const items = lines.map((l) => {
         const item = s.items.find((i) => i.id === l.itemId);
         if (!item) throw new StoreError("NOT_FOUND", `item ${l.itemId}`);
+        if (!item.available) throw new StoreError("ITEM_UNAVAILABLE", `item ${l.itemId}`);
         return {
           itemId: l.itemId,
           participantId: l.participantId,
@@ -368,17 +390,26 @@ export class BrowserStore implements DataStore {
       case "Ready":
         order.readyAt = at;
         break;
-      case "Served": {
+      case "Served":
         order.servedAt = at;
-        this.setTableStatus(s, order.tableId, "Available");
-        const session = order.sessionId ? s.sessions.find((x) => x.id === order.sessionId) : undefined;
-        if (session && session.closedAt === null) session.closedAt = at;
+        this.releaseTableIfIdle(s, order, at);
         break;
-      }
       case "Cancelled":
         order.cancelledAt = at;
+        this.releaseTableIfIdle(s, order, at);
         break;
     }
+  }
+
+  /** After an order ends: frees the table and closes its session unless another order there is still active. */
+  private releaseTableIfIdle(s: DemoState, order: Order, at: string): void {
+    const busy = s.orders.some(
+      (o) => o.id !== order.id && o.tableId === order.tableId && ACTIVE_ORDER_STATUSES.includes(o.status),
+    );
+    if (busy) return;
+    this.setTableStatus(s, order.tableId, "Available");
+    const session = order.sessionId ? s.sessions.find((x) => x.id === order.sessionId) : undefined;
+    if (session && session.closedAt === null) session.closedAt = at;
   }
 
   async getOrder(orderId: string): Promise<Order | null> {

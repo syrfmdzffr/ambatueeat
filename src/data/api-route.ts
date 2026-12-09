@@ -2,6 +2,7 @@
 // Every handler goes through handleApi: always dynamic (connection()), refused in demo mode,
 // and StoreError mapped to JSON `{ error: code }` (404 for NOT_FOUND, 400 otherwise).
 import { connection } from "next/server";
+import { MAX_QTY, isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import type { OrderStatus } from "@/domain/types";
 import { isDemoMode } from "@/lib/env";
 import { getServerStore } from "./server-store";
@@ -57,8 +58,9 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
 }
 
 /**
- * A required string field. Only the type is checked here: business rules (unknown ids,
- * blank names) stay in the stores, so both modes behave the same.
+ * A required string field. Only the type is checked here: business rules (unknown ids)
+ * stay in the stores, so both modes behave the same. Input bounds are checked both here
+ * and in the stores, with the shared rules in src/domain/limits.ts.
  */
 export function requireString(body: Record<string, unknown>, key: string): string {
   const v = body[key];
@@ -74,10 +76,31 @@ export function optionalString(body: Record<string, unknown>, key: string): stri
   return v;
 }
 
-/** A required whole number >= 0. */
+/** A required whole number from 0 to MAX_QTY. */
 export function requireQty(body: Record<string, unknown>, key: string): number {
   const v = body[key];
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw badRequest(`${key} must be a whole number >= 0`);
+  if (!isValidQty(v)) throw badRequest(`${key} must be a whole number from 0 to ${MAX_QTY}`);
+  return v;
+}
+
+/** Optional remarks within MAX_REMARKS characters. */
+export function optionalRemarks(body: Record<string, unknown>, key: string): string | undefined {
+  const v = optionalString(body, key);
+  if (!isValidRemarks(v)) throw badRequest(`${key} is too long`);
+  return v;
+}
+
+/** A required display name: trimmed, 1 to MAX_DISPLAY_NAME characters. */
+export function requireDisplayName(body: Record<string, unknown>, key: string): string {
+  const name = normalizeDisplayName(requireString(body, key));
+  if (name === null) throw badRequest(`${key} must be 1-40 characters`);
+  return name;
+}
+
+/** A required boolean field. */
+export function requireBoolean(body: Record<string, unknown>, key: string): boolean {
+  const v = body[key];
+  if (typeof v !== "boolean") throw badRequest(`${key} must be a boolean`);
   return v;
 }
 

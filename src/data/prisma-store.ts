@@ -1,6 +1,7 @@
 // Real-mode DataStore over Prisma + SQLite. Behaves exactly like BrowserStore
 // (the shared contract in store.contract.ts runs against both). Server-only.
-import { canTransition, formatOrderId } from "@/domain/order-status";
+import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
+import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
 import type {
@@ -233,6 +234,11 @@ export class PrismaStore implements DataStore {
     return rows.map(toItem);
   }
 
+  async setItemAvailable(itemId: string, available: boolean): Promise<void> {
+    const { count } = await this.prisma.item.updateMany({ where: { id: itemId }, data: { available } });
+    if (count !== 1) throw new StoreError("NOT_FOUND", `item ${itemId}`);
+  }
+
   async listTables(): Promise<DiningTable[]> {
     const rows = await this.prisma.diningTable.findMany({ orderBy: [{ position: "asc" }, { id: "asc" }] });
     return rows.map(toTable);
@@ -260,10 +266,12 @@ export class PrismaStore implements DataStore {
   }
 
   async joinSession(sessionId: string, displayName: string): Promise<Participant> {
+    const name = normalizeDisplayName(displayName);
+    if (name === null) throw new StoreError("BAD_REQUEST", "displayName must be 1-40 characters");
     const participant = await this.prisma.$transaction(async (tx) => {
-      await this.requireSession(tx, sessionId);
+      await this.requireOpenSession(tx, sessionId);
       const row = await tx.participant.create({
-        data: { id: randomId("part"), sessionId, displayName: displayName.trim(), joinedAt: this.now() },
+        data: { id: randomId("part"), sessionId, displayName: name, joinedAt: this.now() },
       });
       return toParticipant(row);
     });
@@ -295,23 +303,25 @@ export class PrismaStore implements DataStore {
     qty: number,
     remarks?: string,
   ): Promise<void> {
+    if (!isValidQty(qty)) throw new StoreError("BAD_REQUEST", "qty must be a whole number 0-99");
+    if (!isValidRemarks(remarks)) throw new StoreError("BAD_REQUEST", "remarks too long");
     await this.prisma.$transaction(async (tx) => {
-      await this.requireSession(tx, sessionId);
+      await this.requireOpenSession(tx, sessionId);
       const participant = await tx.participant.findFirst({ where: { id: participantId, sessionId } });
       if (!participant) throw new StoreError("NOT_FOUND", `participant ${participantId}`);
-      const item = await tx.item.findUnique({ where: { id: itemId }, select: { id: true } });
+      const item = await tx.item.findUnique({ where: { id: itemId }, select: { id: true, available: true } });
       if (!item) throw new StoreError("NOT_FOUND", `item ${itemId}`);
 
       const key = { participantId_itemId: { participantId, itemId } };
-      const n = Math.floor(qty);
-      if (!(n > 0)) {
+      if (qty === 0) {
         await tx.cartLine.deleteMany({ where: { participantId, itemId } });
         return;
       }
+      if (!item.available) throw new StoreError("ITEM_UNAVAILABLE", `item ${itemId}`);
       await tx.cartLine.upsert({
         where: key,
-        create: { sessionId, participantId, itemId, qty: n, remarks: remarks ?? "", addedAt: this.now() },
-        update: remarks === undefined ? { qty: n } : { qty: n, remarks },
+        create: { sessionId, participantId, itemId, qty, remarks: remarks ?? "", addedAt: this.now() },
+        update: remarks === undefined ? { qty } : { qty, remarks },
       });
     });
     this.publish({ type: "cart.changed", sessionId });
@@ -324,13 +334,15 @@ export class PrismaStore implements DataStore {
 
   async createOrder(sessionId: string, promoCode?: string): Promise<Order> {
     const order = await this.prisma.$transaction(async (tx) => {
-      const session = await this.requireSession(tx, sessionId);
+      const session = await this.requireOpenSession(tx, sessionId);
       const lines = await tx.cartLine.findMany({
         where: { sessionId },
         orderBy: [{ addedAt: "asc" }, { participantId: "asc" }, { itemId: "asc" }],
-        include: { item: { select: { priceSen: true } } },
+        include: { item: { select: { priceSen: true, available: true } } },
       });
       if (lines.length === 0) throw new StoreError("EMPTY_CART");
+      const soldOut = lines.find((l) => !l.item.available);
+      if (soldOut) throw new StoreError("ITEM_UNAVAILABLE", `item ${soldOut.itemId}`);
 
       const now = this.now();
       let promo: Promotion | null = null;
@@ -429,6 +441,13 @@ export class PrismaStore implements DataStore {
     return session;
   }
 
+  /** A session that can still be written to. */
+  private async requireOpenSession(tx: Tx, sessionId: string): Promise<SessionRow> {
+    const session = await this.requireSession(tx, sessionId);
+    if (session.closedAt !== null) throw new StoreError("SESSION_CLOSED", `session ${sessionId}`);
+    return session;
+  }
+
   private async requireOrder(tx: Tx, orderId: string) {
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order) throw new StoreError("NOT_FOUND", `order ${orderId}`);
@@ -470,10 +489,16 @@ export class PrismaStore implements DataStore {
 
     if (to === "New") {
       await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: "Occupied" } });
-    } else if (to === "Served") {
-      await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: "Available" } });
-      if (order.sessionId) {
-        await tx.tableSession.updateMany({ where: { id: order.sessionId, closedAt: null }, data: { closedAt: at } });
+    } else if (to === "Served" || to === "Cancelled") {
+      // Free the table and close the session only when this was the table's last active order.
+      const busy = await tx.order.count({
+        where: { tableId: order.tableId, id: { not: order.id }, status: { in: [...ACTIVE_ORDER_STATUSES] } },
+      });
+      if (busy === 0) {
+        await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: "Available" } });
+        if (order.sessionId) {
+          await tx.tableSession.updateMany({ where: { id: order.sessionId, closedAt: null }, data: { closedAt: at } });
+        }
       }
     }
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });

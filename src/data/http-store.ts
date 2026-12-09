@@ -54,6 +54,10 @@ export class HttpStore implements DataStore {
     return (await this.menu()).items;
   }
 
+  async setItemAvailable(itemId: string, available: boolean): Promise<void> {
+    await this.request("PUT", `/api/items/${seg(itemId)}/availability`, { available });
+  }
+
   listTables(): Promise<DiningTable[]> {
     return this.request("GET", "/api/tables");
   }
@@ -81,9 +85,9 @@ export class HttpStore implements DataStore {
     qty: number,
     remarks?: string,
   ): Promise<void> {
-    // The stores floor qty and treat anything below 1 as "remove"; the API wants a whole number >= 0.
-    const n = Math.max(0, Math.floor(qty)) || 0;
-    await this.request("PUT", `/api/sessions/${seg(sessionId)}/cart`, { participantId, itemId, qty: n, remarks });
+    // Sent as given: the API answers BAD_REQUEST for anything but a whole number 0-99, like the stores
+    // (NaN serialises to null, which the API refuses too).
+    await this.request("PUT", `/api/sessions/${seg(sessionId)}/cart`, { participantId, itemId, qty, remarks });
   }
 
   findPromo(code: string): Promise<Promotion | null> {

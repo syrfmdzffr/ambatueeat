@@ -9,6 +9,9 @@ const ALLOWED: Record<OrderStatus, readonly OrderStatus[]> = {
   Cancelled: [],
 };
 
+/** Orders that still hold their table: not yet Served or Cancelled. */
+export const ACTIVE_ORDER_STATUSES: readonly OrderStatus[] = ["PendingPayment", "New", "Cooking", "Ready"];
+
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return ALLOWED[from].includes(to);
 }

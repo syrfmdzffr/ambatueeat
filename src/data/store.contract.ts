@@ -29,6 +29,23 @@ async function sessionWithCart(store: DataStore, tableIndex = 0) {
   return { table, session, participant: p, item };
 }
 
+async function tableStatusOf(store: DataStore, tableId: string) {
+  return (await store.listTables()).find((t) => t.id === tableId)?.status;
+}
+
+/** Takes a paid order through Cooking and Ready to Served. */
+async function serve(store: DataStore, orderId: string) {
+  await store.updateOrderStatus(orderId, "Cooking");
+  await store.updateOrderStatus(orderId, "Ready");
+  return store.updateOrderStatus(orderId, "Served");
+}
+
+/** Places and pays one more order (qty 1 of `itemId`) on an open session. */
+async function anotherPaidOrder(store: DataStore, sessionId: string, participantId: string, itemId: string) {
+  await store.setCartLine(sessionId, participantId, itemId, 1);
+  return store.markOrderPaid((await store.createOrder(sessionId)).id);
+}
+
 export function runStoreContract(name: string, make: () => Promise<DataStore>): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
@@ -202,6 +219,106 @@ export function runStoreContract(name: string, make: () => Promise<DataStore>): 
       // The next scan starts a fresh session.
       const next = await store.openSession(table.id);
       expect(next.id).not.toBe(session.id);
+    });
+
+    it("serving one order keeps the table Occupied while another order on it is still active", async () => {
+      const store = await make();
+      const { table, session, participant, item } = await sessionWithCart(store);
+      const first = await store.markOrderPaid((await store.createOrder(session.id)).id);
+      const second = await anotherPaidOrder(store, session.id, participant.id, item.id);
+
+      await serve(store, first.id);
+      expect(await tableStatusOf(store, table.id)).toBe("Occupied");
+      expect((await store.getSession(session.id)).session.closedAt).toBeNull();
+
+      await serve(store, second.id);
+      expect(await tableStatusOf(store, table.id)).toBe("Available");
+      expect((await store.getSession(session.id)).session.closedAt).not.toBeNull();
+    });
+
+    it("cancelling one order keeps the table while another is active, and the last one frees it", async () => {
+      const store = await make();
+      const { table, session, participant, item } = await sessionWithCart(store);
+      const first = await store.markOrderPaid((await store.createOrder(session.id)).id);
+      const second = await anotherPaidOrder(store, session.id, participant.id, item.id);
+      // An unpaid order on the same table also counts as active.
+      await store.setCartLine(session.id, participant.id, item.id, 1);
+      const pending = await store.createOrder(session.id);
+
+      const cancelled = await store.updateOrderStatus(first.id, "Cancelled");
+      expect(cancelled.status).toBe("Cancelled");
+      expect(cancelled.cancelledAt).not.toBeNull();
+      expect(await tableStatusOf(store, table.id)).toBe("Occupied");
+      await store.updateOrderStatus(pending.id, "Cancelled");
+      expect(await tableStatusOf(store, table.id)).toBe("Occupied");
+      expect((await store.getSession(session.id)).session.closedAt).toBeNull();
+
+      // New -> Cancelled on the last active order frees the table and closes the session.
+      await store.updateOrderStatus(second.id, "Cancelled");
+      expect(await tableStatusOf(store, table.id)).toBe("Available");
+      expect((await store.getSession(session.id)).session.closedAt).not.toBeNull();
+    });
+
+    it("a closed session is read-only: join, cart and order throw SESSION_CLOSED", async () => {
+      const store = await make();
+      const { session, participant, item } = await sessionWithCart(store);
+      const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+      await serve(store, order.id);
+
+      await expectStoreError(store.joinSession(session.id, "Nabil"), "SESSION_CLOSED");
+      await expectStoreError(store.setCartLine(session.id, participant.id, item.id, 1), "SESSION_CLOSED");
+      await expectStoreError(store.setCartLine(session.id, participant.id, item.id, 0), "SESSION_CLOSED");
+      await expectStoreError(store.createOrder(session.id), "SESSION_CLOSED");
+      const view = await store.getSession(session.id);
+      expect(view.participants).toHaveLength(1);
+      expect(view.lines).toEqual([]);
+    });
+
+    it("unavailable items cannot be added or ordered", async () => {
+      const store = await make();
+      const { session, participant, item } = await sessionWithCart(store);
+      const [, other] = await store.listItems();
+
+      await store.setItemAvailable(other.id, false);
+      expect((await store.listItems()).find((i) => i.id === other.id)?.available).toBe(false);
+      await expectStoreError(store.setCartLine(session.id, participant.id, other.id, 1), "ITEM_UNAVAILABLE");
+
+      // An item already in the cart that sells out blocks the order and leaves the cart alone.
+      await store.setItemAvailable(item.id, false);
+      await expectStoreError(store.createOrder(session.id), "ITEM_UNAVAILABLE");
+      expect((await store.getSession(session.id)).lines).toHaveLength(1);
+      // Removing it is still allowed.
+      await store.setCartLine(session.id, participant.id, item.id, 0);
+      expect((await store.getSession(session.id)).lines).toEqual([]);
+
+      await store.setItemAvailable(other.id, true);
+      await store.setCartLine(session.id, participant.id, other.id, 1);
+      expect((await store.createOrder(session.id)).items.map((i) => i.itemId)).toEqual([other.id]);
+      await expectStoreError(store.setItemAvailable("no-such-item", false), "NOT_FOUND");
+    });
+
+    it("rejects out-of-range qty, long remarks and bad display names with BAD_REQUEST", async () => {
+      const store = await make();
+      const { session, participant, item } = await sessionWithCart(store);
+
+      await store.setCartLine(session.id, participant.id, item.id, 99, "r".repeat(200));
+      expect((await store.getSession(session.id)).lines[0]).toMatchObject({ qty: 99, remarks: "r".repeat(200) });
+      for (const qty of [100, -1, 1.5, Number.NaN]) {
+        await expectStoreError(store.setCartLine(session.id, participant.id, item.id, qty), "BAD_REQUEST");
+      }
+      await expectStoreError(
+        store.setCartLine(session.id, participant.id, item.id, 1, "r".repeat(201)),
+        "BAD_REQUEST",
+      );
+      expect((await store.getSession(session.id)).lines[0]).toMatchObject({ qty: 99, remarks: "r".repeat(200) });
+
+      const named = await store.joinSession(session.id, "  Siti  ");
+      expect(named.displayName).toBe("Siti");
+      expect((await store.joinSession(session.id, "n".repeat(40))).displayName).toHaveLength(40);
+      for (const name of ["", "   ", "n".repeat(41)]) {
+        await expectStoreError(store.joinSession(session.id, name), "BAD_REQUEST");
+      }
+      expect((await store.getSession(session.id)).participants).toHaveLength(3);
     });
 
     it("listOrders filters by status, newest first", async () => {

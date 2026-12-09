@@ -1,5 +1,5 @@
-// PUT /api/sessions/:id/cart { participantId, itemId, qty, remarks? } -> { ok: true }   (qty 0 removes)
-import { handleApi, optionalString, readBody, requireQty, requireString } from "@/data/api-route";
+// PUT /api/sessions/:id/cart { participantId, itemId, qty 0-99, remarks? (<= 200 chars) } -> { ok: true }   (qty 0 removes)
+import { handleApi, optionalRemarks, readBody, requireQty, requireString } from "@/data/api-route";
 
 export async function PUT(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   return handleApi(async (store) => {
@@ -9,7 +9,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ id: string 
       requireString(body, "participantId"),
       requireString(body, "itemId"),
       requireQty(body, "qty"),
-      optionalString(body, "remarks"),
+      optionalRemarks(body, "remarks"),
     );
   });
 }

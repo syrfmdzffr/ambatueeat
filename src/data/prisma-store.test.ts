@@ -76,7 +76,7 @@ describe("PrismaStore", () => {
     expect(order.items[0].remarks).toBe("No ice");
   });
 
-  it("cancelling sets cancelledAt only", async () => {
+  it("cancelling the only order sets cancelledAt, frees the table and closes the session", async () => {
     const store = new PrismaStore(freshClient());
     const table = (await store.listTables()).find((t) => t.status === "Available")!;
     const session = await store.openSession(table.id);
@@ -88,7 +88,7 @@ describe("PrismaStore", () => {
     expect(cancelled).toEqual({ ...order, status: "Cancelled", cancelledAt: cancelled.cancelledAt });
     expect(cancelled.cancelledAt).not.toBeNull();
     expect((await store.listTables()).find((t) => t.id === table.id)?.status).toBe("Available");
-    expect((await store.getSession(session.id)).session.closedAt).toBeNull();
+    expect((await store.getSession(session.id)).session.closedAt).toBe(cancelled.cancelledAt);
   });
 
   it("publishes to an injected bus only after committed writes", async () => {
