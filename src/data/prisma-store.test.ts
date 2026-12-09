@@ -200,7 +200,10 @@ describe("PrismaStore", () => {
       expect(Object.keys(updated).sort()).toEqual(["hourlyRateSen", "id", "name", "role", "type"]);
       expect(await store.getStaffCredentials("emp-aina")).toMatchObject({ passwordHash: "h", sessionEpoch: 0 });
       const created = await store.createEmployee({ name: "Siti", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 });
-      expect(await store.getStaffCredentials(created.id)).toMatchObject({ passwordHash: null, sessionEpoch: 0 });
+      // A new account starts at a random epoch (see createEmployee), never 0.
+      const creds = await store.getStaffCredentials(created.id);
+      expect(creds).toMatchObject({ passwordHash: null });
+      expect(creds!.sessionEpoch).toBeGreaterThan(0);
     });
   });
 

@@ -33,6 +33,7 @@ import type {
   SplitMethod,
   TableSession,
 } from "@/domain/types";
+import { randomInt } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { publishSafely, type AppEvent, type CatalogKind, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
@@ -969,8 +970,12 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
     const employee = await this.prisma.$transaction(async (tx) => {
       const taken = await idsOf(tx.employee.findMany({ select: { id: true } }));
       const id = slugId("emp", value.name, (x) => taken.has(x));
-      // No password: the Owner sets one before the employee can sign in.
-      return toEmployee(await tx.employee.create({ data: { id, ...value, passwordHash: null, sessionEpoch: 0 } }));
+      // No password: the Owner sets one before the employee can sign in. IDs come from names, so a
+      // new hire can get the ID of someone deleted earlier; a random starting epoch keeps the old
+      // person's unexpired cookie from matching the new account.
+      return toEmployee(
+        await tx.employee.create({ data: { id, ...value, passwordHash: null, sessionEpoch: randomInt(1, 2 ** 30) } }),
+      );
     });
     this.publishCatalog("staff");
     return employee;

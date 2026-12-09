@@ -206,6 +206,21 @@ describe("auth routes", () => {
     expect((await me(cookie)).status).toBe(401);
   });
 
+  it("a cookie of a deleted employee does not sign in a new one who gets the same ID", async () => {
+    const pt = await store.createEmployee({ name: "Ali", role: "PartTime", type: "PartTime", hourlyRateSen: 1000 });
+    await store.setStaffPasswordHash(pt.id, hash);
+    const cookie = cookieOf(await login(pt.id, PASSWORD));
+    expect((await me(cookie)).status).toBe(200);
+    await store.deleteEmployee(pt.id);
+
+    // A new Owner with the same name gets the same ID; the old Part-time cookie must not become theirs.
+    const owner = await store.createEmployee({ name: "Ali", role: "Owner", type: "FullTime", hourlyRateSen: null });
+    expect(owner.id).toBe(pt.id);
+    await store.setStaffPasswordHash(owner.id, hash);
+    expect((await me(cookie)).status).toBe(401);
+    expect((await login(owner.id, PASSWORD)).status).toBe(200);
+  });
+
   it("me refuses missing, foreign and expired cookies", async () => {
     expect((await me()).status).toBe(401);
     expect((await me(staffCookie("emp-aina", { secret: "x".repeat(48) }))).status).toBe(401);
