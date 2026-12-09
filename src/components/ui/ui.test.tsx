@@ -121,6 +121,18 @@ describe("LangToggle", () => {
     expect(screen.getByRole("button", { name: "BM" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("sets the document language to ms or en when switching", () => {
+    render(<LangToggle />);
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "BM" }));
+    });
+    expect(document.documentElement.lang).toBe("ms");
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "EN" }));
+    });
+    expect(document.documentElement.lang).toBe("en");
+  });
+
   it("reads a stored language after mount", () => {
     localStorage.setItem("ambatueeat:lang", "bm");
     render(<LangProbe />);

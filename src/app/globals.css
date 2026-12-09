@@ -9,6 +9,7 @@
   --color-brand-100: #ffe08a;
   --color-ink: #111111;
   --color-muted: #525252;
+  --color-chip: #f2f2f2;
 
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
 }

@@ -4,7 +4,7 @@ import { cx } from "./cx";
 export type TagTone = "neutral" | "brand" | "danger";
 
 const tones: Record<TagTone, string> = {
-  neutral: "bg-[#F2F2F2] text-ink",
+  neutral: "bg-chip text-ink",
   brand: "bg-brand-50 text-ink",
   danger: "bg-red-50 text-red-800",
 };

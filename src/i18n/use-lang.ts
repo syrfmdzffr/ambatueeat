@@ -40,6 +40,8 @@ export function setLang(lang: Lang): void {
     // Storage unavailable (private mode, quota): the change still applies until reload.
     memoryLang = lang;
   }
+  // BCP 47 code for Bahasa Melayu is "ms"; screen readers and translation tools read it.
+  if (typeof document !== "undefined") document.documentElement.lang = lang === "bm" ? "ms" : "en";
   for (const fn of listeners) fn();
 }
 
