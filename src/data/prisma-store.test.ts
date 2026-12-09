@@ -169,6 +169,24 @@ describe("PrismaStore", () => {
       expect(await store.findShareByBillCode("bill-abc")).toEqual(shares[0]);
     });
 
+    it("a bill code locks the split (payment in progress)", async () => {
+      const store = new PrismaStore(freshClient());
+      const { order, shares } = await splitOrder(store);
+      await store.setShareBillCode(shares[1].id, "bill-abc");
+      await expect(store.setBillShares(order.id, "byItem")).rejects.toMatchObject({ code: "SPLIT_LOCKED" });
+      expect(await store.listBillShares(order.id)).toEqual(shares);
+      expect((await store.getBillShare(shares[1].id))?.billCode).toBe("bill-abc");
+    });
+
+    it("setShareBillCode keeps the first code and returns it", async () => {
+      const store = new PrismaStore(freshClient());
+      const { shares } = await splitOrder(store);
+      expect(await store.setShareBillCode(shares[0].id, "bill-abc")).toBe("bill-abc");
+      expect(await store.setShareBillCode(shares[0].id, "bill-def")).toBe("bill-abc");
+      expect((await store.getBillShare(shares[0].id))?.billCode).toBe("bill-abc");
+      expect(await store.findShareByBillCode("bill-def")).toBeNull();
+    });
+
     it("payBillShare is race-safe", async () => {
       const events: AppEvent[] = [];
       const store = new PrismaStore(freshClient(), {

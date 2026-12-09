@@ -10,8 +10,13 @@ import type { DataStore } from "./store";
  */
 export interface PaymentRefStore {
   getBillShare(shareId: string): Promise<(BillShare & { billCode: string | null }) | null>;
-  /** NOT_FOUND for an unknown share. A bill code belongs to one share (unique). */
-  setShareBillCode(shareId: string, billCode: string): Promise<void>;
+  /**
+   * Saves the share's bill code unless it already has one, and returns the code the share now has
+   * (the earlier one when another request saved first). NOT_FOUND for an unknown share. A bill code
+   * belongs to one share (unique). A share with a bill code locks the split (setBillShares throws
+   * SPLIT_LOCKED): this lock exists in real mode only, since BrowserStore has no bill codes.
+   */
+  setShareBillCode(shareId: string, billCode: string): Promise<string>;
   findShareByBillCode(billCode: string): Promise<BillShare | null>;
 }
 

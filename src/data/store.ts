@@ -77,7 +77,8 @@ export interface DataStore {
   /**
    * Replaces the order's bill shares with a fresh split (see splitBill) between the order's session
    * participants, in join order. NOT_FOUND unknown order; BAD_TRANSITION order not PendingPayment;
-   * SPLIT_LOCKED once a share is paid; BAD_REQUEST when the order has no session, the session has
+   * SPLIT_LOCKED once a share is paid (real mode also: once a share has a ToyyibPay bill, a payment
+   * in progress; see PaymentRefStore); BAD_REQUEST when the order has no session, the session has
    * no participants, or payerId is not in the session.
    */
   setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]>;

@@ -154,6 +154,27 @@ describe("POST /api/payments/toyyibpay/bill", () => {
     expect(form.get("billCallbackUrl")).toBe("https://eat.example.test/api/payments/toyyibpay/callback");
   });
 
+  it("two bill requests at once answer the same payment page", async () => {
+    const { shares, tableToken } = await pendingOrder();
+    const [a, b] = await Promise.all([
+      postBill({ shareId: shares[0].id, tableToken }),
+      postBill({ shareId: shares[0].id, tableToken }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const [first, second] = [await a.json(), await b.json()];
+    expect(second).toEqual(first);
+    const saved = (await h.store!.getBillShare(shares[0].id))!.billCode!;
+    expect(first).toEqual({ url: `https://dev.toyyibpay.com/${saved}` });
+    expect(createBillCalls()).toBeLessThanOrEqual(2);
+  });
+
+  it("a bill in progress locks the split", async () => {
+    const { order, shares, tableToken } = await pendingOrder();
+    await billCodeFor(shares[0], tableToken);
+    await expect(h.store!.setBillShares(order.id, "equal")).rejects.toMatchObject({ code: "SPLIT_LOCKED" });
+    expect(await h.store!.listBillShares(order.id)).toEqual(shares);
+  });
+
   it("bill route refuses a paid share and a token from another table", async () => {
     const { shares, tableToken } = await pendingOrder();
     const other = (await h.store!.listTables()).find((t) => t.qrToken !== tableToken)!;

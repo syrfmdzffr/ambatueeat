@@ -456,8 +456,12 @@ export class PrismaStore implements DataStore, PaymentRefStore {
       const row = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
       if (!row) throw new StoreError("NOT_FOUND", `order ${orderId}`);
       if (row.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${row.status} -> split`);
-      const paid = await tx.billShare.count({ where: { orderId, paidAt: { not: null } } });
-      if (paid > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      // Locked once a share is paid, or once a share has a ToyyibPay bill (a payment in progress:
+      // replacing the share would leave that bill paying for a share that no longer exists).
+      const locked = await tx.billShare.count({
+        where: { orderId, OR: [{ paidAt: { not: null } }, { billCode: { not: null } }] },
+      });
+      if (locked > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
       const sessionId = row.sessionId;
       if (sessionId === null) throw new StoreError("BAD_REQUEST", `order ${orderId} has no session`);
       const participants = await tx.participant.findMany({
@@ -466,8 +470,9 @@ export class PrismaStore implements DataStore, PaymentRefStore {
       });
       const amounts = splitOrThrow(() => splitBill(toOrder(row), method, participants.map(toParticipant), payerId));
 
-      // Deletes only unpaid shares, so even a share paid since the check above is never lost.
-      await tx.billShare.deleteMany({ where: { orderId, paidAt: null } });
+      // Deletes only unpaid shares with no bill, so even a share paid or billed since the check
+      // above is never lost.
+      await tx.billShare.deleteMany({ where: { orderId, paidAt: null, billCode: null } });
       if ((await tx.billShare.count({ where: { orderId } })) > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
       const data = amounts.map((a, position) => ({
         id: randomId("share"),
@@ -528,9 +533,16 @@ export class PrismaStore implements DataStore, PaymentRefStore {
     return row ? { ...toBillShare(row), billCode: row.billCode } : null;
   }
 
-  async setShareBillCode(shareId: string, billCode: string): Promise<void> {
-    const { count } = await this.prisma.billShare.updateMany({ where: { id: shareId }, data: { billCode } });
-    if (count !== 1) throw new StoreError("NOT_FOUND", `share ${shareId}`);
+  async setShareBillCode(shareId: string, billCode: string): Promise<string> {
+    // Only a share with no bill yet takes the code, so two concurrent Pay taps keep the first bill.
+    const { count } = await this.prisma.billShare.updateMany({
+      where: { id: shareId, billCode: null },
+      data: { billCode },
+    });
+    if (count === 1) return billCode;
+    const row = await this.prisma.billShare.findUnique({ where: { id: shareId }, select: { billCode: true } });
+    if (!row?.billCode) throw new StoreError("NOT_FOUND", `share ${shareId}`);
+    return row.billCode;
   }
 
   async findShareByBillCode(billCode: string): Promise<BillShare | null> {

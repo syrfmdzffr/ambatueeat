@@ -1,6 +1,7 @@
 // POST /api/payments/toyyibpay/bill { shareId, tableToken } -> { url }
 // Real mode with PAYMENT_PROVIDER=toyyibpay only (404 NOT_FOUND otherwise). Creates one ToyyibPay
-// bill per share (reused on the next Pay) and answers its payment page. This never marks anything
+// bill per share (reused on the next Pay; when two requests race, the first saved bill wins and
+// both answer it) and answers its payment page. A saved bill locks the split (SPLIT_LOCKED). This never marks anything
 // paid: only the callback does, after checking the bill with ToyyibPay.
 import { connection } from "next/server";
 import { errorResponse, handleApi, readBody, requireString } from "@/data/api-route";
@@ -38,7 +39,9 @@ export async function POST(request: Request): Promise<Response> {
       returnUrl: `${base}/t/${encodeURIComponent(table.qrToken)}/bill?share=${encodeURIComponent(share.id)}`,
       callbackUrl: `${base}/api/payments/toyyibpay/callback`,
     });
-    await store.setShareBillCode(share.id, billCode);
-    return { url: paymentUrl };
+    // Another request may have saved a bill for this share meanwhile: answer the saved one, so
+    // the diner never pays a bill the callback would not recognise.
+    const saved = await store.setShareBillCode(share.id, billCode);
+    return { url: saved === billCode ? paymentUrl : api.paymentUrl(saved) };
   });
 }
