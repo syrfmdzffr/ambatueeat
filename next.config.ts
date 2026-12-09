@@ -23,6 +23,16 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_AMBATUEEAT_AI: String(ai),
   },
   cacheComponents: true,
+  // /demo frames the diner, kitchen and admin pages from the same origin; no other site may frame
+  // any page (clickjacking the staff screens).
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }],
+      },
+    ];
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

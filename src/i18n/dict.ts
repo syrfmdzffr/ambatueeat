@@ -492,6 +492,24 @@ export const en = {
   colPrepStatus: "Status",
   downloadDaily: "Download daily CSV",
   downloadDishes: "Download dishes CSV",
+
+  // One-screen demo (/demo)
+  demoTitle: "Live demo",
+  demoIntro: "One restaurant, three screens, all live in your browser. What you do here stays on this device.",
+  demoSteps: "Demo steps",
+  demoStep1: "Order on the phone",
+  demoStep1Hint: "Join Table 4, add a dish, place the order and pay your share. Zahid and Nabil pay theirs.",
+  demoStep2: "Cook it in the kitchen",
+  demoStep2Hint: "Tap Start cooking, then Mark ready. The phone's tracker follows.",
+  demoStep3: "Watch the dashboard",
+  demoStep3Hint: "Today's sales and orders update within seconds.",
+  demoPhoneTitle: "Diner app on a phone, Table 4",
+  demoKitchenTitle: "Kitchen board",
+  demoDashboardTitle: "Owner dashboard",
+  demoReset: "Reset demo",
+  demoResetDone: "Demo reset. Fresh data loaded.",
+  demoViewCode: "View code",
+  demoOpenFull: "Open {name} full screen",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -963,6 +981,24 @@ export const bm: Record<DictKey, string> = {
   colPrepStatus: "Status",
   downloadDaily: "Muat turun CSV harian",
   downloadDishes: "Muat turun CSV hidangan",
+
+  // One-screen demo (/demo)
+  demoTitle: "Demo langsung",
+  demoIntro: "Satu restoran, tiga skrin, semuanya langsung dalam pelayar anda. Apa yang anda buat di sini kekal pada peranti ini.",
+  demoSteps: "Langkah demo",
+  demoStep1: "Pesan di telefon",
+  demoStep1Hint: "Sertai Meja 4, tambah hidangan, buat pesanan dan bayar bahagian anda. Zahid dan Nabil bayar bahagian mereka.",
+  demoStep2: "Masak di dapur",
+  demoStep2Hint: "Tekan Mula masak, kemudian Tanda siap. Penjejak di telefon ikut sama.",
+  demoStep3: "Lihat papan pemuka",
+  demoStep3Hint: "Jualan dan pesanan hari ini dikemas kini dalam beberapa saat.",
+  demoPhoneTitle: "Aplikasi pelanggan di telefon, Meja 4",
+  demoKitchenTitle: "Papan dapur",
+  demoDashboardTitle: "Papan pemuka pemilik",
+  demoReset: "Set semula demo",
+  demoResetDone: "Demo telah diset semula. Data baharu dimuatkan.",
+  demoViewCode: "Lihat kod",
+  demoOpenFull: "Buka {name} skrin penuh",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
