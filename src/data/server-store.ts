@@ -1,11 +1,25 @@
 // Server-only: the real-mode DataStore used by the /api route handlers.
 // Prisma (and the native SQLite driver) is loaded on first call, never at import time,
 // so demo mode and `next build` without DATABASE_URL never touch it.
+import type { BillShare } from "@/domain/types";
 import type { DataStore } from "./store";
 
-const cache = globalThis as unknown as { __ambatueeatServerStore?: Promise<DataStore> };
+/**
+ * Payment references kept next to a bill share. Server-only and implemented by PrismaStore alone:
+ * the browser never sees a bill code, and it is not part of DataStore.
+ */
+export interface PaymentRefStore {
+  getBillShare(shareId: string): Promise<(BillShare & { billCode: string | null }) | null>;
+  /** NOT_FOUND for an unknown share. A bill code belongs to one share (unique). */
+  setShareBillCode(shareId: string, billCode: string): Promise<void>;
+  findShareByBillCode(billCode: string): Promise<BillShare | null>;
+}
 
-async function createServerStore(): Promise<DataStore> {
+export type ServerStore = DataStore & PaymentRefStore;
+
+const cache = globalThis as unknown as { __ambatueeatServerStore?: Promise<ServerStore> };
+
+async function createServerStore(): Promise<ServerStore> {
   const [{ getPrisma }, { PrismaStore }] = await Promise.all([
     import("./prisma-client"),
     import("./prisma-store"),
@@ -14,7 +28,7 @@ async function createServerStore(): Promise<DataStore> {
 }
 
 /** A process-wide PrismaStore on DATABASE_URL. Call only from route handlers, in real mode. */
-export function getServerStore(): Promise<DataStore> {
+export function getServerStore(): Promise<ServerStore> {
   if (!cache.__ambatueeatServerStore) {
     const pending = createServerStore();
     cache.__ambatueeatServerStore = pending;

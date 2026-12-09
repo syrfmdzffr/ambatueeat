@@ -1,7 +1,8 @@
 // POST /api/orders/:id/pay -> Order (PendingPayment -> New)
 // Dev convenience for the mock payment provider only. With any real provider this route does
 // not exist (404 NOT_FOUND), so a client can never mark its own order paid.
-// TODO(plan 2): ToyyibPay callback verifies bill status server-side
+// Only for orders with no bill shares: an order with an unpaid share answers SHARES_UNPAID.
+// Shares are paid per share through POST /api/bill-shares/:id/pay (mock) or the ToyyibPay callback.
 import { connection } from "next/server";
 import { errorResponse, handleApi } from "@/data/api-route";
 import { paymentProvider } from "@/lib/env";

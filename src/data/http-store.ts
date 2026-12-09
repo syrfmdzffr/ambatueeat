@@ -9,6 +9,7 @@ import type {
   OrderStatus,
   Participant,
   Promotion,
+  SplitMethod,
   TableSession,
 } from "@/domain/types";
 import { StoreError, isStoreErrorCode, type DataStore, type OrderFilter, type SessionView } from "./store";
@@ -126,20 +127,20 @@ export class HttpStore implements DataStore {
     const q = new URLSearchParams();
     for (const s of filter.statuses ?? []) q.append("status", s);
     if (filter.since !== undefined) q.set("since", filter.since);
+    if (filter.sessionId !== undefined) q.set("session", filter.sessionId);
     const qs = q.toString();
     return this.request("GET", qs ? `/api/orders?${qs}` : "/api/orders");
   }
 
-  // Bill shares land in HttpStore in the next task.
-  async setBillShares(): Promise<BillShare[]> {
-    throw new Error("setBillShares is not implemented yet");
+  setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
+    return this.request("PUT", `/api/orders/${seg(orderId)}/shares`, { method, payerId });
   }
 
-  async listBillShares(): Promise<BillShare[]> {
-    throw new Error("listBillShares is not implemented yet");
+  listBillShares(orderId: string): Promise<BillShare[]> {
+    return this.request("GET", `/api/orders/${seg(orderId)}/shares`);
   }
 
-  async payBillShare(): Promise<{ share: BillShare; order: Order }> {
-    throw new Error("payBillShare is not implemented yet");
+  payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }> {
+    return this.request("POST", `/api/bill-shares/${seg(shareId)}/pay`);
   }
 }

@@ -15,7 +15,7 @@ beforeAll(() => dbs.setup(), 60_000);
 afterEach(() => dbs.disconnectAll());
 afterAll(() => dbs.cleanup());
 
-runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()), { skipBillShares: true });
+runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()));
 
 describe("PrismaStore", () => {
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {
@@ -129,5 +129,64 @@ describe("PrismaStore", () => {
     } finally {
       off();
     }
+  });
+
+  describe("PaymentRefStore", () => {
+    /** An order for Aina and Nabil on an Available table, split equally. */
+    async function splitOrder(store: PrismaStore) {
+      const table = (await store.listTables()).find((t) => t.status === "Available")!;
+      const session = await store.openSession(table.id);
+      const aina = await store.joinSession(session.id, "Aina");
+      const nabil = await store.joinSession(session.id, "Nabil");
+      const [first, second] = await store.listItems();
+      await store.setCartLine(session.id, aina.id, first.id, 1);
+      await store.setCartLine(session.id, nabil.id, second.id, 1);
+      const order = await store.createOrder(session.id);
+      return { order, nabil, shares: await store.setBillShares(order.id, "equal") };
+    }
+
+    it("setShareBillCode then findShareByBillCode returns the share", async () => {
+      const store = new PrismaStore(freshClient());
+      const { shares } = await splitOrder(store);
+      expect(await store.getBillShare(shares[0].id)).toEqual({ ...shares[0], billCode: null });
+      expect(await store.getBillShare("no-such-share")).toBeNull();
+
+      await store.setShareBillCode(shares[0].id, "bill-abc");
+      expect(await store.getBillShare(shares[0].id)).toEqual({ ...shares[0], billCode: "bill-abc" });
+      expect(await store.findShareByBillCode("bill-abc")).toEqual(shares[0]);
+      expect(await store.findShareByBillCode("bill-other")).toBeNull();
+      await expect(store.setShareBillCode("no-such-share", "bill-x")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      // The domain BillShare stays free of the server-only bill code.
+      expect(await store.listBillShares(shares[0].orderId)).toEqual(shares);
+    });
+
+    it("a bill code belongs to one share", async () => {
+      const store = new PrismaStore(freshClient());
+      const { shares } = await splitOrder(store);
+      await store.setShareBillCode(shares[0].id, "bill-abc");
+      await expect(store.setShareBillCode(shares[1].id, "bill-abc")).rejects.toThrow();
+      expect((await store.getBillShare(shares[1].id))?.billCode).toBeNull();
+      expect(await store.findShareByBillCode("bill-abc")).toEqual(shares[0]);
+    });
+
+    it("payBillShare is race-safe", async () => {
+      const events: AppEvent[] = [];
+      const store = new PrismaStore(freshClient(), {
+        bus: { publish: (e) => void events.push(e), subscribe: () => () => {} },
+      });
+      const { order, nabil } = await splitOrder(store);
+      const [share] = await store.setBillShares(order.id, "onePays", nabil.id);
+      events.length = 0;
+
+      const results = await Promise.allSettled([store.payBillShare(share.id), store.payBillShare(share.id)]);
+      const ok = results.filter((r) => r.status === "fulfilled");
+      const failed = results.filter((r) => r.status === "rejected");
+      expect(ok).toHaveLength(1);
+      expect(failed).toHaveLength(1);
+      expect((failed[0] as PromiseRejectedResult).reason).toMatchObject({ code: "BAD_TRANSITION" });
+      expect((await store.getOrder(order.id))?.status).toBe("New");
+      expect(events.filter((e) => e.type === "order.changed")).toHaveLength(1);
+      expect(events.filter((e) => e.type === "bill.changed")).toHaveLength(1);
+    });
   });
 });

@@ -62,16 +62,7 @@ async function orderForTwo(store: DataStore, tableIndex = 0) {
 
 const sumOf = (shares: { amountSen: number }[]) => shares.reduce((s, x) => s + x.amountSen, 0);
 
-export interface StoreContractOptions {
-  /** Temporary: skips the bill-share and sessionId cases for a store that does not have them yet. */
-  skipBillShares?: boolean;
-}
-
-export function runStoreContract(
-  name: string,
-  make: () => Promise<DataStore>,
-  opts: StoreContractOptions = {},
-): void {
+export function runStoreContract(name: string, make: () => Promise<DataStore>): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
       const store = await make();
@@ -373,7 +364,7 @@ export function runStoreContract(
       for (const o of since) expect(Date.parse(o.createdAt)).toBeGreaterThanOrEqual(Date.parse(first.createdAt));
       expect(since.map((o) => o.id)).toEqual(expect.arrayContaining([first.id, second.id, pending.id]));
     });
-    describe.skipIf(opts.skipBillShares === true)("bill shares", () => {
+    describe("bill shares", () => {
       it("setBillShares byItem: shares sum to totalSen and follow the cart owners", async () => {
         const store = await make();
         const { session, aina, nabil, order } = await orderForTwo(store);

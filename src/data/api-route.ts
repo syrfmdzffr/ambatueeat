@@ -3,10 +3,10 @@
 // and StoreError mapped to JSON `{ error: code }` (404 for NOT_FOUND, 400 otherwise).
 import { connection } from "next/server";
 import { MAX_QTY, isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
-import type { OrderStatus } from "@/domain/types";
+import type { OrderStatus, SplitMethod } from "@/domain/types";
 import { isDemoMode } from "@/lib/env";
-import { getServerStore } from "./server-store";
-import { StoreError, type DataStore, type StoreErrorCode } from "./store";
+import { getServerStore, type ServerStore } from "./server-store";
+import { StoreError, type StoreErrorCode } from "./store";
 
 const ORDER_STATUSES: readonly OrderStatus[] = [
   "PendingPayment",
@@ -17,6 +17,8 @@ const ORDER_STATUSES: readonly OrderStatus[] = [
   "Cancelled",
 ];
 
+const SPLIT_METHODS: readonly SplitMethod[] = ["byItem", "equal", "onePays"];
+
 export function errorResponse(code: StoreErrorCode | "INTERNAL"): Response {
   const status = code === "NOT_FOUND" ? 404 : code === "INTERNAL" ? 500 : 400;
   return Response.json({ error: code }, { status, headers: { "Cache-Control": "no-store" } });
@@ -26,7 +28,7 @@ export function errorResponse(code: StoreErrorCode | "INTERNAL"): Response {
  * Runs one API call against the server store and answers with its result as JSON.
  * `run` may return undefined for writes with no result; that answers `{ ok: true }`.
  */
-export async function handleApi(run: (store: DataStore) => Promise<unknown>): Promise<Response> {
+export async function handleApi(run: (store: ServerStore) => Promise<unknown>): Promise<Response> {
   await connection();
   // Demo mode keeps all data in the browser; the API does not exist there.
   if (isDemoMode()) return errorResponse("NOT_FOUND");
@@ -108,6 +110,12 @@ export function parseOrderStatus(v: unknown): OrderStatus {
   if (typeof v !== "string" || !(ORDER_STATUSES as readonly string[]).includes(v))
     throw badRequest(`unknown order status ${String(v)}`);
   return v as OrderStatus;
+}
+
+export function parseSplitMethod(v: unknown): SplitMethod {
+  if (typeof v !== "string" || !(SPLIT_METHODS as readonly string[]).includes(v))
+    throw badRequest(`unknown split method ${String(v)}`);
+  return v as SplitMethod;
 }
 
 /** An optional ISO timestamp query value. */

@@ -24,6 +24,12 @@ enum OrderStatus {
   Cancelled
 }
 
+enum SplitMethod {
+  byItem
+  equal
+  onePays
+}
+
 enum Role {
   Owner
   FullTime
@@ -98,6 +104,7 @@ model Participant {
   displayName String
   joinedAt    DateTime
   cartLines   CartLine[]
+  billShares  BillShare[]
 
   @@index([sessionId])
 }
@@ -150,6 +157,7 @@ model Order {
   servedAt    DateTime?
   cancelledAt DateTime?
   items       OrderItem[]
+  billShares  BillShare[]
 
   @@index([status])
   @@index([createdAt])
@@ -168,6 +176,24 @@ model OrderItem {
   qty           Int
   unitPriceSen  Int
   remarks       String  @default("")
+
+  @@index([orderId])
+}
+
+/// One diner's part of an order's bill. The order reaches the kitchen when every share is paid.
+model BillShare {
+  id            String      @id
+  orderId       String
+  order         Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   Participant @relation(fields: [participantId], references: [id])
+  /// Split order within the order.
+  position      Int
+  amountSen     Int
+  method        SplitMethod
+  paidAt        DateTime?
+  /// Server-only: the ToyyibPay BillCode created for this share; one bill pays one share.
+  billCode      String?     @unique
 
   @@index([orderId])
 }

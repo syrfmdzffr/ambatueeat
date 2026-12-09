@@ -28,6 +28,8 @@ import * as ordersRoute from "@/app/api/orders/route";
 import * as orderRoute from "@/app/api/orders/[id]/route";
 import * as payRoute from "@/app/api/orders/[id]/pay/route";
 import * as statusRoute from "@/app/api/orders/[id]/status/route";
+import * as sharesRoute from "@/app/api/orders/[id]/shares/route";
+import * as billSharePayRoute from "@/app/api/bill-shares/[id]/pay/route";
 import { HttpStore } from "./http-store";
 import { PrismaStore } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
@@ -49,6 +51,8 @@ const routes: [RegExp, RouteModule][] = [
   [/^\/api\/orders\/([^/]+)$/, orderRoute],
   [/^\/api\/orders\/([^/]+)\/pay$/, payRoute],
   [/^\/api\/orders\/([^/]+)\/status$/, statusRoute],
+  [/^\/api\/orders\/([^/]+)\/shares$/, sharesRoute],
+  [/^\/api\/bill-shares\/([^/]+)\/pay$/, billSharePayRoute],
 ];
 
 /** A fetch that dispatches to the route handlers like the Next.js router would. */
@@ -89,14 +93,10 @@ function useFreshServerStore(): void {
   server.store = new PrismaStore(dbs.freshClient(), { bus: { publish() {}, subscribe: () => () => {} } });
 }
 
-runStoreContract(
-  "HttpStore",
-  async () => {
-    useFreshServerStore();
-    return new HttpStore();
-  },
-  { skipBillShares: true },
-);
+runStoreContract("HttpStore", async () => {
+  useFreshServerStore();
+  return new HttpStore();
+});
 
 const json = (body: unknown) => ({
   method: "POST",
@@ -144,6 +144,9 @@ describe("API routes", () => {
     await bad("/api/orders?status=Bogus");
     await bad("/api/orders?since=yesterday");
     await bad("/api/promos");
+    await bad("/api/orders/A-001/shares", { ...json({ method: "half" }), method: "PUT" });
+    await bad("/api/orders/A-001/shares", { ...json({}), method: "PUT" });
+    await bad("/api/orders/A-001/shares", { ...json({ method: "onePays", payerId: 7 }), method: "PUT" });
   });
 
   it("map StoreError codes to 400, NOT_FOUND to 404", async () => {
@@ -183,6 +186,39 @@ describe("API routes", () => {
     expect((await paid.json()).status).toBe("New");
   });
 
+  it("refuse POST /api/bill-shares/:id/pay unless PAYMENT_PROVIDER is mock", async () => {
+    useFreshServerStore();
+    const [table] = await (await routeFetch("/api/tables")).json();
+    const session = await (await routeFetch("/api/sessions", json({ tableId: table.id }))).json();
+    const p = await (await routeFetch(`/api/sessions/${session.id}/participants`, json({ displayName: "Aina" }))).json();
+    const { items } = await (await routeFetch("/api/menu")).json();
+    await routeFetch(`/api/sessions/${session.id}/cart`, {
+      ...json({ participantId: p.id, itemId: items[0].id, qty: 1 }),
+      method: "PUT",
+    });
+    const order = await (await routeFetch("/api/orders", json({ sessionId: session.id }))).json();
+    const split = await routeFetch(`/api/orders/${order.id}/shares`, { ...json({ method: "byItem" }), method: "PUT" });
+    expect(split.status).toBe(200);
+    const [share] = await split.json();
+    const pay = () => routeFetch(`/api/bill-shares/${share.id}/pay`, { method: "POST" });
+
+    vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
+    const refused = await pay();
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await (await routeFetch(`/api/orders/${order.id}/shares`)).json())[0].paidAt).toBeNull();
+    // The order route cannot skip the shares either.
+    vi.stubEnv("PAYMENT_PROVIDER", "mock");
+    const skip = await routeFetch(`/api/orders/${order.id}/pay`, { method: "POST" });
+    expect(await skip.json()).toEqual({ error: "SHARES_UNPAID" });
+
+    const paid = await pay();
+    expect(paid.status).toBe(200);
+    const body = await paid.json();
+    expect(body.share.paidAt).not.toBeNull();
+    expect(body.order.status).toBe("New");
+  });
+
   it("answer 500 INTERNAL without leaking details when the store fails unexpectedly", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     server.store = { listTables: async () => Promise.reject(new Error("disk on fire")) } as unknown as DataStore;
@@ -218,6 +254,9 @@ describe("HttpStore", () => {
     await store.getTableByToken("a b/c");
     await store.listOrders({ statuses: ["New", "Cooking"], since: "2026-12-09T00:00:00.000Z" });
     await store.getOrder("A/1");
+    await store.listOrders({ sessionId: "s 1" });
+    await store.listBillShares("A/1");
+    await store.payBillShare("share/1");
     expect(await store.listOrders({ statuses: [] })).toEqual([]);
     expect(await store.listOrders({ since: "yesterday" })).toEqual([]);
     expect(await store.findPromo("  ")).toBeNull();
@@ -226,6 +265,9 @@ describe("HttpStore", () => {
       "https://pos.example/api/tables?token=a+b%2Fc",
       "https://pos.example/api/orders?status=New&status=Cooking&since=2026-12-09T00%3A00%3A00.000Z",
       "https://pos.example/api/orders/A%2F1",
+      "https://pos.example/api/orders?session=s+1",
+      "https://pos.example/api/orders/A%2F1/shares",
+      "https://pos.example/api/bill-shares/share%2F1/pay",
     ]);
   });
 });

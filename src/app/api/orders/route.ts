@@ -1,4 +1,4 @@
-// GET  /api/orders?status=New&status=Cooking&since=ISO -> Order[] (newest first)
+// GET  /api/orders?status=New&status=Cooking&since=ISO&session=ID -> Order[] (newest first)
 // POST /api/orders { sessionId, promoCode? }            -> Order (PendingPayment)
 import { handleApi, optionalString, parseOrderStatus, parseSince, readBody, requireString } from "@/data/api-route";
 import type { OrderFilter } from "@/data/store";
@@ -12,6 +12,9 @@ export async function GET(request: Request): Promise<Response> {
     if (statuses.length > 0) filter.statuses = statuses.map(parseOrderStatus);
     const since = parseSince(params.get("since"));
     if (since !== undefined) filter.since = since;
+    // Present but empty matches nothing, as in the stores.
+    const session = params.get("session");
+    if (session !== null) filter.sessionId = session;
     return store.listOrders(filter);
   });
 }

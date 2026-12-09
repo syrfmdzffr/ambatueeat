@@ -4,6 +4,7 @@ import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limit
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
+import { splitBill } from "@/domain/split";
 import type {
   BillShare,
   CartLine,
@@ -14,13 +15,15 @@ import type {
   OrderStatus,
   Participant,
   Promotion,
+  SplitMethod,
   TableSession,
 } from "@/domain/types";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
-import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
+import type { PaymentRefStore } from "./server-store";
+import { StoreError, splitOrThrow, type DataStore, type OrderFilter, type SessionView } from "./store";
 
 type Tx = Prisma.TransactionClient;
 
@@ -42,6 +45,7 @@ type SessionRow = Prisma.TableSessionGetPayload<object>;
 type ParticipantRow = Prisma.ParticipantGetPayload<object>;
 type CartLineRow = Prisma.CartLineGetPayload<object>;
 type PromotionRow = Prisma.PromotionGetPayload<object>;
+type BillShareRow = Prisma.BillShareGetPayload<object>;
 const orderInclude = { items: { orderBy: { position: "asc" } } } as const;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
@@ -131,6 +135,17 @@ function toOrder(r: OrderRow): Order {
   };
 }
 
+const toBillShare = (r: BillShareRow): BillShare => ({
+  id: r.id,
+  orderId: r.orderId,
+  participantId: r.participantId,
+  amountSen: r.amountSen,
+  method: r.method,
+  paidAt: isoOrNull(r.paidAt),
+});
+
+const shareOrder = [{ position: "asc" }, { id: "asc" }] as const;
+
 const seqOf = (orderId: string) => Number(orderId.slice(2)) || 0;
 
 function randomId(prefix: string): string {
@@ -149,6 +164,7 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
   await prisma.$transaction(
     async (tx) => {
       // Children first, so foreign keys never point at missing rows.
+      await tx.billShare.deleteMany();
       await tx.orderItem.deleteMany();
       await tx.order.deleteMany();
       await tx.cartLine.deleteMany();
@@ -202,7 +218,7 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
 // ---------------------------------------------------------------------------
 // Store
 
-export class PrismaStore implements DataStore {
+export class PrismaStore implements DataStore, PaymentRefStore {
   private readonly now: () => Date;
   private readonly bus: EventBus;
 
@@ -390,6 +406,7 @@ export class PrismaStore implements DataStore {
     const order = await this.prisma.$transaction(async (tx) => {
       const order = await this.requireOrder(tx, orderId);
       if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
+      await this.requireSharesPaid(tx, orderId);
       return this.applyTransition(tx, order, "New");
     });
     return this.publishOrder(order);
@@ -409,9 +426,10 @@ export class PrismaStore implements DataStore {
   }
 
   async listOrders(filter: OrderFilter = {}): Promise<Order[]> {
-    const { statuses, since } = filter;
+    const { statuses, since, sessionId } = filter;
     const where: Prisma.OrderWhereInput = {};
     if (statuses) where.status = { in: statuses };
+    if (sessionId !== undefined) where.sessionId = sessionId;
     if (since !== undefined) {
       const sinceDate = new Date(since);
       // Same as BrowserStore: an unparseable `since` matches nothing.
@@ -431,6 +449,93 @@ export class PrismaStore implements DataStore {
       else byOrder.set(i.orderId, [i]);
     }
     return rows.map((r) => toOrder({ ...r, items: byOrder.get(r.id) ?? [] }));
+  }
+
+  async setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
+    const { shares, sessionId } = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+      if (!row) throw new StoreError("NOT_FOUND", `order ${orderId}`);
+      if (row.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${row.status} -> split`);
+      const paid = await tx.billShare.count({ where: { orderId, paidAt: { not: null } } });
+      if (paid > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      const sessionId = row.sessionId;
+      if (sessionId === null) throw new StoreError("BAD_REQUEST", `order ${orderId} has no session`);
+      const participants = await tx.participant.findMany({
+        where: { sessionId },
+        orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
+      });
+      const amounts = splitOrThrow(() => splitBill(toOrder(row), method, participants.map(toParticipant), payerId));
+
+      // Deletes only unpaid shares, so even a share paid since the check above is never lost.
+      await tx.billShare.deleteMany({ where: { orderId, paidAt: null } });
+      if ((await tx.billShare.count({ where: { orderId } })) > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      const data = amounts.map((a, position) => ({
+        id: randomId("share"),
+        orderId,
+        participantId: a.participantId,
+        position,
+        amountSen: a.amountSen,
+        method,
+        paidAt: null,
+      }));
+      await tx.billShare.createMany({ data });
+      const rows = await tx.billShare.findMany({ where: { orderId }, orderBy: [...shareOrder] });
+      return { shares: rows.map(toBillShare), sessionId };
+    });
+    this.publish({ type: "bill.changed", orderId, sessionId });
+    return shares;
+  }
+
+  async listBillShares(orderId: string): Promise<BillShare[]> {
+    const row = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { billShares: { orderBy: [...shareOrder] } },
+    });
+    if (!row) throw new StoreError("NOT_FOUND", `order ${orderId}`);
+    return row.billShares.map(toBillShare);
+  }
+
+  async payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const found = await tx.billShare.findUnique({ where: { id: shareId }, select: { orderId: true } });
+      if (!found) throw new StoreError("NOT_FOUND", `share ${shareId}`);
+      const order = await this.requireOrder(tx, found.orderId);
+      if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
+      // Guarded on paidAt, so a double tap or a repeated callback pays the share once.
+      const { count } = await tx.billShare.updateMany({ where: { id: shareId, paidAt: null }, data: { paidAt: this.now() } });
+      if (count !== 1) throw new StoreError("BAD_TRANSITION", `share ${shareId} already paid`);
+
+      const unpaid = await tx.billShare.count({ where: { orderId: order.id, paidAt: null } });
+      const settled = unpaid === 0;
+      const updated = settled
+        ? await this.applyTransition(tx, order, "New")
+        : toOrder(await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude }));
+      const share = toBillShare(await tx.billShare.findUniqueOrThrow({ where: { id: shareId } }));
+      return { share, order: updated, settled };
+    });
+    const { share, order, settled } = result;
+    // sessionId is never null here: setBillShares refuses orders without a session.
+    this.publish({ type: "bill.changed", orderId: order.id, sessionId: order.sessionId ?? "" });
+    if (settled) this.publishOrder(order);
+    return { share, order };
+  }
+
+  // -------------------------------------------------------------------------
+  // PaymentRefStore (server-only; not part of DataStore)
+
+  async getBillShare(shareId: string): Promise<(BillShare & { billCode: string | null }) | null> {
+    const row = await this.prisma.billShare.findUnique({ where: { id: shareId } });
+    return row ? { ...toBillShare(row), billCode: row.billCode } : null;
+  }
+
+  async setShareBillCode(shareId: string, billCode: string): Promise<void> {
+    const { count } = await this.prisma.billShare.updateMany({ where: { id: shareId }, data: { billCode } });
+    if (count !== 1) throw new StoreError("NOT_FOUND", `share ${shareId}`);
+  }
+
+  async findShareByBillCode(billCode: string): Promise<BillShare | null> {
+    const row = await this.prisma.billShare.findUnique({ where: { billCode } });
+    return row ? toBillShare(row) : null;
   }
 
   // -------------------------------------------------------------------------
@@ -455,6 +560,12 @@ export class PrismaStore implements DataStore {
     return order;
   }
 
+  /** Pay before cooking: an order with shares reaches New only once every share is paid. */
+  private async requireSharesPaid(tx: Tx, orderId: string): Promise<void> {
+    const unpaid = await tx.billShare.count({ where: { orderId, paidAt: null } });
+    if (unpaid > 0) throw new StoreError("SHARES_UNPAID", `order ${orderId}`);
+  }
+
   private async promoByCode(db: Tx | PrismaClient, code: string): Promise<PromotionRow | null> {
     // Few promos, and SQLite has no case-insensitive mode in Prisma: compare normalised codes here,
     // exactly as BrowserStore does.
@@ -470,6 +581,7 @@ export class PrismaStore implements DataStore {
     to: OrderStatus,
   ): Promise<Order> {
     if (!canTransition(order.status, to)) throw new StoreError("BAD_TRANSITION", `${order.status} -> ${to}`);
+    if (to === "New") await this.requireSharesPaid(tx, order.id);
     const at = this.now();
     const stamp: Prisma.OrderUpdateManyMutationInput =
       to === "New"
@@ -504,18 +616,5 @@ export class PrismaStore implements DataStore {
     }
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
     return toOrder(row);
-  }
-
-  // Bill shares land in PrismaStore in the next task.
-  async setBillShares(): Promise<BillShare[]> {
-    throw new Error("setBillShares is not implemented yet");
-  }
-
-  async listBillShares(): Promise<BillShare[]> {
-    throw new Error("listBillShares is not implemented yet");
-  }
-
-  async payBillShare(): Promise<{ share: BillShare; order: Order }> {
-    throw new Error("payBillShare is not implemented yet");
   }
 }
