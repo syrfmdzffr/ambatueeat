@@ -4,6 +4,8 @@
 // shared rules in src/domain/admin-input.ts (fieldErrorText turns an InputIssue into copy).
 // To focus the first invalid field after a failed save, use focusFirstInvalid(form).
 import {
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -434,4 +436,16 @@ export function EditDialog({ title, onSave, onClose, error, saveLabel, children 
 /** Moves focus to the first control marked aria-invalid inside `root` (call after the errors render). */
 export function focusFirstInvalid(root: ParentNode | null): void {
   root?.querySelector<HTMLElement>('[aria-invalid="true"]:is(input, select, textarea), fieldset[aria-invalid="true"] input')?.focus();
+}
+
+/**
+ * After a failed save: call `focus()` once the errors are set; on the next commit focus moves to
+ * the first invalid control inside the element `ref` points at.
+ */
+export function useFocusFirstInvalid(ref: { readonly current: ParentNode | null }): () => void {
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (attempt > 0) focusFirstInvalid(ref.current);
+  }, [attempt, ref]);
+  return useCallback(() => setAttempt((n) => n + 1), []);
 }
