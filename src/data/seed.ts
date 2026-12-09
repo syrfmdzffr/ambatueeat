@@ -541,11 +541,54 @@ export function buildSeed(now: Date, rngSeed = 42): SeedData {
     { id: "emp-aina", name: "Aina", role: "PartTime", type: "PartTime", hourlyRateSen: 1100 },
   ];
 
-  // Live orders on the kitchen board right now (minutes before now).
-  const live: { table: number; status: OrderStatus; created: number; cooking?: number; ready?: number }[] = [
-    { table: 10, status: "Ready", created: 26, cooking: 21, ready: 3 },
-    { table: 7, status: "Cooking", created: 14, cooking: 10 },
-    { table: 3, status: "New", created: 4 },
+  // Live orders on the kitchen board right now (minutes before now), with fixed contents so the
+  // board shows each timer tone and a merged dish with remarks. Ready: cooked in 11 of 18 min.
+  // Cooking: 10 of 12 min (warn). New: 2 min, with two Nasi Lemak lines that merge.
+  const live: {
+    table: number;
+    status: "New" | "Cooking" | "Ready";
+    created: number;
+    paid: number;
+    cooking?: number;
+    ready?: number;
+    lines: [itemId: string, qty: number, remarks: string][];
+  }[] = [
+    {
+      table: 10,
+      status: "Ready",
+      created: 16,
+      paid: 15,
+      cooking: 13,
+      ready: 4,
+      lines: [
+        ["item-siakap-tiga-rasa", 1, ""],
+        ["item-kangkung-belacan", 1, ""],
+        ["item-sirap-bandung", 3, ""],
+      ],
+    },
+    {
+      table: 7,
+      status: "Cooking",
+      created: 11,
+      paid: 10,
+      cooking: 8,
+      lines: [
+        ["item-beef-tom-yum", 1, ""],
+        ["item-nasi-pad-kra-pao", 1, "Extra pedas"],
+        ["item-cha-yen", 2, ""],
+      ],
+    },
+    {
+      table: 3,
+      status: "New",
+      created: 3,
+      paid: 2,
+      lines: [
+        ["item-nasi-lemak-ayam", 1, ""],
+        ["item-nasi-lemak-ayam", 1, "Kurang pedas"],
+        ["item-teh-tarik", 2, "Kurang manis"],
+      ],
+    },
   ];
   const liveTableIds = new Set(live.map((l) => `table-${l.table}`));
   const freeTables = tables.filter((t) => !liveTableIds.has(t.id));
@@ -590,17 +633,21 @@ export function buildSeed(now: Date, rngSeed = 42): SeedData {
     }
   }
 
-  // Live orders.
+  // Live orders. Fixed contents, no RNG: the history above stays byte-for-byte the same.
   for (const l of live) {
-    const createdAt = nowMs - l.created * MIN;
     const tableId = `table-${l.table}`;
+    const liveItems: OrderItem[] = l.lines.map(([itemId, qty, remarks]) => {
+      const item = itemsById.get(itemId);
+      if (!item) throw new Error(`unknown item ${itemId}`);
+      return { itemId, participantId: null, qty, unitPriceSen: item.priceSen, remarks };
+    });
     drafts.push({
       tableId,
       promo: null,
-      items: composeItems(rng, itemsById),
+      items: liveItems,
       status: l.status,
-      createdAt,
-      paidAt: createdAt + MIN,
+      createdAt: nowMs - l.created * MIN,
+      paidAt: nowMs - l.paid * MIN,
       cookingAt: l.cooking === undefined ? null : nowMs - l.cooking * MIN,
       readyAt: l.ready === undefined ? null : nowMs - l.ready * MIN,
       servedAt: null,

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isPaidToday, kitchenLines, kitchenTimer } from "@/domain/kitchen";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable } from "@/domain/promo";
 import { buildSeed } from "./seed";
@@ -127,5 +128,56 @@ describe("buildSeed", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(id).toMatch(/^A-\d{3,}$/);
     expect(seed.nextOrderSeq).toBeGreaterThan(Math.max(...ids.map(seqOf)));
+  });
+  it("live orders look sensible on the kitchen board", () => {
+    const now = fixedDate.getTime();
+    const one = (status: "New" | "Cooking" | "Ready") => {
+      const found = seed.orders.filter((o) => o.status === status);
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    const newOrder = one("New");
+    const cooking = one("Cooking");
+    const ready = one("Ready");
+    expect([newOrder.tableId, cooking.tableId, ready.tableId]).toEqual(["table-3", "table-7", "table-10"]);
+    for (const id of ["table-3", "table-7", "table-10"]) {
+      expect(seed.tables.find((t) => t.id === id)?.status).toBe("Occupied");
+    }
+
+    for (const o of [newOrder, cooking, ready]) {
+      const t = [o.createdAt, o.paidAt, o.cookingAt, o.readyAt]
+        .filter((s): s is string => s !== null)
+        .map((s) => Date.parse(s));
+      expect(o.paidAt).not.toBeNull();
+      for (let i = 1; i < t.length; i++) expect(t[i]).toBeGreaterThanOrEqual(t[i - 1]);
+      expect(t[t.length - 1]).toBeLessThanOrEqual(now);
+      expect(isPaidToday(o, fixedDate)).toBe(true);
+      expect(o.items.every((i) => i.participantId === null)).toBe(true);
+    }
+
+    expect(kitchenTimer(newOrder, seed.items, fixedDate)).toMatchObject({ elapsedSec: 120, tone: "ok" });
+    expect(kitchenTimer(cooking, seed.items, fixedDate)).toMatchObject({
+      elapsedSec: 600,
+      targetSec: 720,
+      tone: "warn",
+    });
+    expect(kitchenTimer(ready, seed.items, fixedDate)).toMatchObject({
+      elapsedSec: 240,
+      cookedInSec: 660,
+      tone: "ok",
+    });
+    expect(kitchenLines(newOrder, seed.items, "en")).toMatchObject([
+      { name: "Nasi Lemak Ayam", qty: 2, notes: [{ qty: 1, remarks: "Kurang pedas" }] },
+      { name: "Teh Tarik", qty: 2, notes: [{ qty: 2, remarks: "Kurang manis" }] },
+    ]);
+  });
+
+  it("history is unchanged by the live orders", () => {
+    // Pinned from the seed before the live orders got fixed contents.
+    const served = seed.orders.filter((o) => o.status === "Served");
+    expect(served).toHaveLength(1122);
+    expect([served[0].createdAt, served[0].totalSen]).toEqual(["2026-11-09T06:10:15.002Z", 3864]);
+    const last = served[served.length - 1];
+    expect([last.createdAt, last.totalSen]).toEqual(["2026-12-09T05:23:28.202Z", 1880]);
   });
 });
