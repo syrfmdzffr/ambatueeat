@@ -59,17 +59,68 @@ describe("MenuScreen", () => {
     expect(screen.getByRole("button", { name: "Semua" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("search filters by text and shows an empty state", async () => {
+  it("plain search is unchanged", async () => {
     await renderDiner(<MenuScreen />);
-    const search = screen.getByRole("searchbox", { name: "Search dishes" });
-    expect(search).toHaveAttribute("placeholder", "Search dishes");
+    const search = screen.getByRole("searchbox", { name: "Search or ask the menu" });
+    expect(search).toHaveAttribute("placeholder", "Search or ask the menu");
     fireEvent.change(search, { target: { value: "tom yum" } });
     expect(card("Beef Tom Yum")).toBeInTheDocument();
     expect(card("Seafood Tom Yum")).toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "Nasi Lemak Ayam" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Match")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Other dishes" })).toBeNull();
     fireEvent.change(search, { target: { value: "zzz" } });
     expect(screen.queryAllByRole("article")).toHaveLength(0);
     expect(screen.getByText('No dishes match "zzz"')).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("ask the menu highlights matches with a Match badge", async () => {
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "spicy, under RM15, no beef" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/\d+ dishes match · Spicy · Up to RM 15\.00 · No beef/);
+    expect(within(card("Nasi Pad Kra Pao")).getByText("Match")).toBeInTheDocument();
+    expect(card("Nasi Pad Kra Pao")).toHaveAccessibleDescription("Match");
+    const other = screen.getByRole("heading", { level: 2, name: "Other dishes" });
+    const beef = card("Beef Tom Yum");
+    expect(within(beef).queryByText("Match")).toBeNull();
+    // Beef Tom Yum comes after the "Other dishes" heading; every match comes before it.
+    expect(other.compareDocumentPosition(beef) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card("Nasi Pad Kra Pao").compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("BM query works with the BM toggle", async () => {
+    await renderDiner(<MenuScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "BM" }));
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Cari atau tanya menu" }), {
+      target: { value: "pedas, bawah RM15, tiada daging" },
+    });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Pedas");
+    expect(status).toHaveTextContent("Tiada daging");
+    expect(status).toHaveTextContent(/\d+ hidangan sepadan/);
+    expect(within(card("Nasi Pad Kra Pao")).getByText("Sepadan")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Hidangan lain" })).toBeInTheDocument();
+  });
+
+  it("unknown words are listed", async () => {
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "spicy and cheap" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Ignored: cheap");
+  });
+
+  it("no Ask AI button without the AI flag", async () => {
+    await renderDiner(<MenuScreen />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
+      target: { value: "spicy and cheap" },
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
   });
 
   it("category chip filters and All resets", async () => {

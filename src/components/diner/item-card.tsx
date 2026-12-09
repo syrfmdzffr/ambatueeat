@@ -15,6 +15,8 @@ export interface ItemCardProps {
   /** My quantity of this dish in the table cart. */
   qty: number;
   onChange(qty: number): void;
+  /** The menu assistant picked it: a "Match" tag beside the name, also in the card's description. */
+  match?: boolean;
 }
 
 /** Name in the diner's language. */
@@ -24,9 +26,13 @@ export function itemName(item: Pick<Item, "nameEn" | "nameBm">, lang: Lang): str
 
 const tints = ["bg-brand-100", "bg-brand-50", "bg-chip"];
 
-/** One dish: picture, name, dietary tags, price and Add / − n +. Sold out stays visible but disabled. */
-export function ItemCard({ item, lang, qty, onChange }: ItemCardProps) {
+/**
+ * One dish: picture, name, dietary tags, price and Add / − n +. Sold out stays visible but disabled.
+ * A menu-assistant match carries a "Match" text tag, so matching never relies on colour.
+ */
+export function ItemCard({ item, lang, qty, onChange, match = false }: ItemCardProps) {
   const nameId = useId();
+  const matchId = useId();
   const name = itemName(item, lang);
   const soldOut = !item.available;
   // A stable placeholder tint per dish until menu photos exist.
@@ -35,6 +41,7 @@ export function ItemCard({ item, lang, qty, onChange }: ItemCardProps) {
   return (
     <article
       aria-labelledby={nameId}
+      aria-describedby={match ? matchId : undefined}
       className={cx(
         "flex gap-3 rounded-2xl border-[1.5px] bg-bg p-2.5",
         qty > 0 ? "border-brand" : "border-chip",
@@ -46,9 +53,16 @@ export function ItemCard({ item, lang, qty, onChange }: ItemCardProps) {
         style={item.imageUrl ? { backgroundImage: `url(${JSON.stringify(item.imageUrl)})` } : undefined}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h2 id={nameId} className={cx("text-[15px] leading-snug font-bold", soldOut && "text-muted")}>
-          {name}
-        </h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 id={nameId} className={cx("text-[15px] leading-snug font-bold", soldOut && "text-muted")}>
+            {name}
+          </h2>
+          {match ? (
+            <Tag id={matchId} tone="brand" className="flex-none font-bold">
+              {t("matchBadge", lang)}
+            </Tag>
+          ) : null}
+        </div>
         <p className="line-clamp-2 text-xs text-muted">{lang === "bm" ? item.descBm : item.descEn}</p>
         <div className="flex flex-wrap gap-1">
           {soldOut ? <Tag tone="danger">{t("soldOut", lang)}</Tag> : null}

@@ -1,15 +1,18 @@
 "use client";
-// The diner's menu: search, category chips, the shared-cart line, dish cards with Add / − n +,
-// and a sticky "View cart" bar above the tab bar.
+// The diner's menu: search (which also understands "spicy, under RM15, no beef"), category
+// chips, the shared-cart line, dish cards with Add / − n +, and a sticky "View cart" bar above
+// the tab bar.
 import { Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { buttonClass } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Price } from "@/components/ui/price";
-import { filterItems } from "@/domain/menu-filter";
+import { applyMenuQuery, describeMenuQuery, parseMenuQuery } from "@/domain/menu-query";
+import type { Item } from "@/domain/types";
 import { cartSummary, t, tf } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
+import { AssistantSummary } from "./assistant-summary";
 import { useDiner } from "./diner-context";
 import { ItemCard } from "./item-card";
 import { NoticeBanner } from "./notice-banner";
@@ -27,15 +30,18 @@ export function MenuScreen() {
     () => [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
     [categories],
   );
-  const shown = useMemo(() => {
+  const parsed = useMemo(() => parseMenuQuery(query, items, categories), [query, items, categories]);
+  const { matches, others: otherDishes } = useMemo(() => {
     const order = new Map(sortedCategories.map((c, i) => [c.id, i]));
     const inCategory = categoryId ? items.filter((i) => i.categoryId === categoryId) : items;
     // Stable sort keeps the store's order within a category.
     const sorted = [...inCategory].sort(
       (a, b) => (order.get(a.categoryId) ?? Infinity) - (order.get(b.categoryId) ?? Infinity),
     );
-    return filterItems(sorted, query, lang);
-  }, [items, sortedCategories, categoryId, query, lang]);
+    // Plain search (no constraint understood) is filterItems on the raw text, with no "others".
+    return applyMenuQuery(sorted, parsed, query, lang);
+  }, [items, sortedCategories, categoryId, parsed, query, lang]);
+  const assistant = parsed.assistant;
 
   const chips: { id: string | null; label: string }[] = [
     { id: null, label: t("categoryAll", lang) },
@@ -46,6 +52,17 @@ export function MenuScreen() {
   const tableSubtotal = view.lines.reduce((sum, l) => sum + l.qty * (priceOf.get(l.itemId) ?? 0), 0);
   const others = view.participants.filter((p) => p.id !== me.id).map((p) => p.displayName);
 
+  const renderCard = (item: Item, match: boolean) => (
+    <ItemCard
+      key={item.id}
+      item={item}
+      lang={lang}
+      qty={qtyOf(item.id)}
+      onChange={(qty) => void setLine(item.id, qty)}
+      match={match}
+    />
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <div className="flex flex-col gap-3 px-5 pt-1">
@@ -53,14 +70,14 @@ export function MenuScreen() {
         <div className="flex min-h-12 items-center gap-2.5 rounded-[14px] border-[1.5px] border-ink px-3.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
           <Search aria-hidden size={20} />
           <label htmlFor={searchId} className="sr-only">
-            {t("searchPlaceholder", lang)}
+            {t("searchAskPlaceholder", lang)}
           </label>
           <input
             id={searchId}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("searchPlaceholder", lang)}
+            placeholder={t("searchAskPlaceholder", lang)}
             autoComplete="off"
             className="min-h-11 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
           />
@@ -105,19 +122,28 @@ export function MenuScreen() {
 
         <NoticeBanner notice={notice} items={items} lang={lang} />
 
-        {shown.length === 0 ? (
+        {assistant ? (
+          <AssistantSummary
+            count={matches.length}
+            chips={describeMenuQuery(parsed.query, lang)}
+            ignored={parsed.unknown}
+            lang={lang}
+            source="rules"
+          />
+        ) : null}
+
+        {!assistant && matches.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted">{tf("noResults", lang, { q: query.trim() })}</p>
         ) : (
-          shown.map((item) => (
-            <ItemCard
-              key={item.id}
-              item={item}
-              lang={lang}
-              qty={qtyOf(item.id)}
-              onChange={(qty) => void setLine(item.id, qty)}
-            />
-          ))
+          matches.map((item) => renderCard(item, assistant))
         )}
+
+        {assistant && otherDishes.length > 0 ? (
+          <>
+            <h2 className="pt-3 text-sm font-extrabold">{t("otherDishes", lang)}</h2>
+            {otherDishes.map((item) => renderCard(item, false))}
+          </>
+        ) : null}
       </div>
 
       {tableQty > 0 ? (
