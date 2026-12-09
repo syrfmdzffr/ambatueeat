@@ -28,6 +28,7 @@ export function DemoStage() {
     if (statusTimer.current !== null) clearTimeout(statusTimer.current);
   }, []);
 
+  const selectedPane = DEMO_PANES.find((p) => p.id === selected) ?? DEMO_PANES[0];
   const panelIdFor = (id: DemoPaneId) => `${base}-panel-${id}`;
   const tabIdFor = (id: DemoPaneId) => `${base}-tab-${id}`;
 
@@ -74,6 +75,10 @@ export function DemoStage() {
       </header>
       <main className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:gap-4 lg:p-6">
         <DemoGuide selected={selected} onSelect={setSelected} panelIdFor={panelIdFor} tabIdFor={tabIdFor} />
+        {/* Below sm the step cards hide their hints, so the selected step's hint shows here. */}
+        <p data-testid="demo-step-hint" className="text-sm text-muted sm:hidden">
+          {t(selectedPane.hintKey, lang)}
+        </p>
         <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(360px,400px)_1fr] lg:items-start lg:gap-x-6 lg:gap-y-4">
           {/* DOM order is step order, so keyboard users meet the panes 1, 2, 3. */}
           {DEMO_PANES.map((pane) => (

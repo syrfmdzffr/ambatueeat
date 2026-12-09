@@ -43,6 +43,15 @@ describe("DemoStage", () => {
     expect(phonePanel).toHaveClass("hidden", "lg:flex");
   });
 
+  it("shows the selected step's hint under the steps (for phones, where the cards hide it)", () => {
+    renderWithStore(<DemoStage />);
+    const hint = screen.getByTestId("demo-step-hint");
+    expect(hint).toHaveClass("sm:hidden");
+    expect(hint).toHaveTextContent(/^Join Table 4/);
+    fireEvent.click(screen.getByRole("tab", { name: /Cook it in the kitchen/ }));
+    expect(hint).toHaveTextContent(/^Tap Start cooking/);
+  });
+
   it("Reset demo resets the store, remounts the three frames and says so", () => {
     const reset = vi.spyOn(BrowserStore.prototype, "reset");
     renderWithStore(<DemoStage />);
