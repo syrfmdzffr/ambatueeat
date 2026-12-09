@@ -33,9 +33,10 @@ async function placeOrder(store: BrowserStore, { session, me }: Ctx, lines: [str
   return (await store.payBillShare(share.id)).order;
 }
 
-async function renderOrder(lines: [string, number][], opts: { pay?: boolean } = {}) {
+async function renderOrder(lines: [string, number][], opts: { pay?: boolean; now?: Date } = {}) {
   let order!: Order;
-  const r = await renderDiner(<OrderScreen />, {
+  const screenNow = opts.now ?? PAID_AT;
+  const r = await renderDiner(<OrderScreen now={() => screenNow} />, {
     now: () => PAID_AT,
     before: async (store, ctx) => {
       order = await placeOrder(store, ctx, lines, opts.pay ?? true);
@@ -104,6 +105,42 @@ describe("OrderScreen", () => {
     expect(within(card).getByText("2× Teh Tarik")).toBeInTheDocument();
   });
 
+  it("says Soon once the estimate has passed while New or Cooking", async () => {
+    // 7:42 PM + 10 min = 7:52 PM; it is now 8:10 PM.
+    const late = new Date(PAID_AT.getTime() + 28 * 60_000);
+    const { card, store, order } = await renderOrder([[NASI_LEMAK, 1]], { now: late });
+    expect(within(card).getByText("Soon")).toBeInTheDocument();
+    expect(within(card).queryByText(/Ready around/)).not.toBeInTheDocument();
+    await act(async () => {
+      await store.updateOrderStatus(order.id, "Cooking");
+    });
+    await vi.waitFor(() => expect(step(card, "Cooking")).toHaveAttribute("aria-current", "step"));
+    // Cooking started at the store's clock (7:42 PM): still past the estimate.
+    expect(within(card).getByText("Soon")).toBeInTheDocument();
+    act(() => setLang("bm"));
+    expect(within(card).getByText("Sebentar lagi")).toBeInTheDocument();
+    act(() => setLang("en"));
+  });
+
+  it("merges lines of the same dish from different diners", async () => {
+    let order!: Order;
+    await renderDiner(<OrderScreen now={() => PAID_AT} />, {
+      now: () => PAID_AT,
+      others: ["Nabil"],
+      before: async (store, { session, me, others }) => {
+        await store.setCartLine(session.id, me.id, NASI_LEMAK, 1);
+        await store.setCartLine(session.id, others[0].id, NASI_LEMAK, 2);
+        await store.setCartLine(session.id, others[0].id, TEH_TARIK, 1);
+        order = await store.createOrder(session.id);
+      },
+    });
+    const card = await screen.findByRole("article", { name: new RegExp(`#${order.id} `) });
+    expect(order.items).toHaveLength(3);
+    expect(within(card).getByText("3× Nasi Lemak Ayam")).toBeInTheDocument();
+    expect(within(card).getByText("1× Teh Tarik")).toBeInTheDocument();
+    expect(within(card).queryByText(/^[12]× Nasi Lemak Ayam$/)).not.toBeInTheDocument();
+  });
+
   it("pending order links to the bill", async () => {
     const { card, table } = await renderOrder([[NASI_LEMAK, 1]], { pay: false });
     expect(within(card).queryByRole("list", { name: /steps/i })).not.toBeInTheDocument();
@@ -114,7 +151,7 @@ describe("OrderScreen", () => {
   it("cancelled order says so", async () => {
     let cancelled!: Order;
     let pending!: Order;
-    await renderDiner(<OrderScreen />, {
+    await renderDiner(<OrderScreen now={() => PAID_AT} />, {
       now: () => PAID_AT,
       before: async (store, ctx) => {
         cancelled = await placeOrder(store, ctx, [[NASI_LEMAK, 1]], false);
