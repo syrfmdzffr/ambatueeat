@@ -428,7 +428,7 @@ function qrToken(rng: Rng): string {
 }
 
 /** UTC timestamp of midnight, Malaysia time, on the day containing `t`. */
-function mytDayStart(t: number): number {
+export function mytDayStart(t: number): number {
   return Math.floor((t + MYT_OFFSET) / DAY) * DAY - MYT_OFFSET;
 }
 

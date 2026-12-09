@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AppEvent, EventBus } from "@/realtime/events";
 import { BrowserStore, STORAGE_KEY } from "./browser-store";
 import { buildSeed } from "./seed";
 import { runStoreContract } from "./store.contract";
@@ -49,7 +50,8 @@ describe("BrowserStore", () => {
     expect(await b.getOrder(order.id)).toEqual(order);
     expect(await b.listOrders()).toEqual(await a.listOrders());
     const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
-    expect(raw.version).toBe(1);
+    expect(raw.version).toBe(2);
+    expect(raw.seededAt).toBe(fixedNow().toISOString());
   });
 
   it("sees writes made by another instance on the same storage", async () => {
@@ -61,7 +63,7 @@ describe("BrowserStore", () => {
     expect(await a.getOrder(order.id)).toEqual(order);
   });
 
-  it.each(["{not json", '{"version":0}', '{"version":1}', "null", "[]"])(
+  it.each(["{not json", '{"version":0}', '{"version":1}', '{"version":2}', "null", "[]"])(
     "recovers from corrupt storage: %s",
     async (raw) => {
       const storage = new MemoryStorage();
@@ -70,7 +72,7 @@ describe("BrowserStore", () => {
       const seed = buildSeed(fixedNow());
       expect(await store.listItems()).toEqual(seed.items);
       expect(await store.listOrders()).toHaveLength(seed.orders.length);
-      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(1);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(2);
     },
   );
 
@@ -119,5 +121,93 @@ describe("BrowserStore", () => {
     const second = await placePaidOrder(store);
     const ids = (await store.listOrders({ statuses: ["New"] })).map((o) => o.id);
     expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
+  });
+
+  describe("stale seed", () => {
+    /** A clock the test can move, and a bus that records what the store publishes. */
+    function setup(startIso: string) {
+      let now = new Date(startIso);
+      const events: AppEvent[] = [];
+      const bus: EventBus = { publish: (e) => void events.push(e), subscribe: () => () => {} };
+      const storage = new MemoryStorage();
+      const clock = () => now;
+      const setNow = (iso: string) => {
+        now = new Date(iso);
+      };
+      return { storage, bus, events, clock, setNow };
+    }
+
+    it("reseeds on the next Malaysia-time day and publishes demo.reset", async () => {
+      // 23:00 on 9 Dec in Kuala Lumpur.
+      const { storage, bus, events, clock, setNow } = setup("2026-12-09T15:00:00.000Z");
+      const store = new BrowserStore({ storage, now: clock, bus });
+      const order = await placePaidOrder(store);
+      events.length = 0;
+
+      // 00:30 on 10 Dec in Kuala Lumpur, still 9 Dec in UTC.
+      setNow("2026-12-09T16:30:00.000Z");
+      expect(await store.getOrder(order.id)).not.toEqual(order);
+      expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
+      expect(await store.listTables()).toEqual(buildSeed(clock()).tables);
+      expect(events).toEqual([{ type: "demo.reset" }]);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").seededAt).toBe("2026-12-09T16:30:00.000Z");
+
+      // Once reseeded, it stays put for the rest of the day.
+      await store.listOrders();
+      expect(events).toHaveLength(1);
+    });
+
+    it("keeps the data within the same Malaysia-time day, even across a UTC midnight", async () => {
+      // 01:00 on 9 Dec in Kuala Lumpur (8 Dec in UTC).
+      const { storage, bus, events, clock, setNow } = setup("2026-12-08T17:00:00.000Z");
+      const store = new BrowserStore({ storage, now: clock, bus });
+      const order = await placePaidOrder(store);
+      events.length = 0;
+
+      // 23:59 on 9 Dec in Kuala Lumpur.
+      setNow("2026-12-09T15:59:00.000Z");
+      expect(await store.getOrder(order.id)).not.toBeNull();
+      const other = new BrowserStore({ storage, now: clock, bus });
+      expect(await other.getOrder(order.id)).not.toBeNull();
+      expect(events).toEqual([]);
+    });
+
+    it("reseeds stale data written by another tab on load", async () => {
+      const { storage, clock, setNow } = setup("2026-12-08T06:00:00.000Z");
+      const yesterday = new BrowserStore({ storage, now: clock });
+      const order = await placePaidOrder(yesterday);
+
+      setNow("2026-12-09T06:00:00.000Z");
+      const events: AppEvent[] = [];
+      const today = new BrowserStore({
+        storage,
+        now: clock,
+        bus: { publish: (e) => void events.push(e), subscribe: () => () => {} },
+      });
+      // The fresh seed may reuse the id for one of its own orders; ours is gone either way.
+      expect(await today.getOrder(order.id)).not.toEqual(order);
+      expect(await today.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
+      expect(await today.listTables()).toEqual(buildSeed(clock()).tables);
+      expect(events).toEqual([{ type: "demo.reset" }]);
+    });
+
+    it("reseeds in memory-only mode too", async () => {
+      const { clock, setNow } = setup("2026-12-08T06:00:00.000Z");
+      const store = new BrowserStore({ storage: null, now: clock });
+      const order = await placePaidOrder(store);
+      setNow("2026-12-09T06:00:00.000Z");
+      expect(await store.getOrder(order.id)).not.toEqual(order);
+      expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
+    });
+
+    it("replaces version 1 data that has no seededAt", async () => {
+      const { storage, clock } = setup("2026-12-09T06:00:00.000Z");
+      const v1 = { version: 1, ...buildSeed(clock()), sessions: [], participants: [], cartLines: [] };
+      v1.orders = [];
+      storage.setItem(STORAGE_KEY, JSON.stringify(v1));
+      const store = new BrowserStore({ storage, now: clock });
+      expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ version: 2, seededAt: clock().toISOString() });
+    });
   });
 });

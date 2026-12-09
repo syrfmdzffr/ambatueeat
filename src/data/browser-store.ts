@@ -16,14 +16,18 @@ import type {
   TableSession,
 } from "@/domain/types";
 import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
-import { buildSeed, type SeedData } from "./seed";
+import { buildSeed, mytDayStart, type SeedData } from "./seed";
 import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
 
+// The key stays fixed across versions so old data is overwritten, not orphaned; the `version`
+// field inside decides whether stored data is usable.
 export const STORAGE_KEY = "ambatueeat:demo:v1";
-const VERSION = 1;
+const VERSION = 2;
 
 interface DemoState extends SeedData {
   version: typeof VERSION;
+  /** ISO time the seed was built. Data seeded on an earlier Malaysia-time day is replaced. */
+  seededAt: string;
   sessions: TableSession[];
   participants: Participant[];
   cartLines: CartLine[];
@@ -54,6 +58,8 @@ function isDemoState(v: unknown): v is DemoState {
   const s = v as Record<string, unknown>;
   return (
     s.version === VERSION &&
+    typeof s.seededAt === "string" &&
+    !Number.isNaN(Date.parse(s.seededAt)) &&
     Number.isInteger(s.nextOrderSeq) &&
     ARRAY_FIELDS.every((f) => Array.isArray(s[f]))
   );
@@ -120,19 +126,41 @@ export class BrowserStore implements DataStore {
   // Persistence
 
   private freshState(): DemoState {
-    return { version: VERSION, ...buildSeed(this.now()), sessions: [], participants: [], cartLines: [] };
+    const now = this.now();
+    return {
+      version: VERSION,
+      seededAt: now.toISOString(),
+      ...buildSeed(now),
+      sessions: [],
+      participants: [],
+      cartLines: [],
+    };
   }
 
-  /** Picks up the latest state from storage (another tab may have written), reseeding if it is unusable. */
+  /**
+   * Picks up the latest state, reseeding if it is unusable or was seeded on an earlier
+   * Malaysia-time day (the seed's "today" orders would otherwise go stale overnight).
+   */
   private load(): DemoState {
-    if (!this.storage || this.storageFailed) return this.state;
+    this.readStorage();
+    if (mytDayStart(Date.parse(this.state.seededAt)) < mytDayStart(this.now().getTime())) {
+      this.state = this.freshState();
+      this.save();
+      this.publish({ type: "demo.reset" });
+    }
+    return this.state;
+  }
+
+  /** Replaces this.state with storage's copy when another tab wrote one; reseeds unusable data. */
+  private readStorage(): void {
+    if (!this.storage || this.storageFailed) return;
     let raw: string | null = null;
     try {
       raw = this.storage.getItem(STORAGE_KEY);
     } catch {
-      return this.state;
+      return;
     }
-    if (raw !== null && raw === this.lastRaw) return this.state;
+    if (raw !== null && raw === this.lastRaw) return;
     let parsed: unknown = null;
     if (raw !== null) {
       try {
@@ -149,7 +177,6 @@ export class BrowserStore implements DataStore {
       this.state = this.freshState();
       this.save();
     }
-    return this.state;
   }
 
   private save(): void {
