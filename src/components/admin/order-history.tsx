@@ -225,7 +225,11 @@ export function OrderHistory({ now = systemNow }: { now?: () => Date }) {
                       <th scope="row" className={cx(cell, "text-left")}>
                         <Link
                           href={`/admin/history/${o.id}`}
-                          className={cx("inline-flex min-h-11 items-center rounded font-bold underline underline-offset-2", focusRing)}
+                          className={cx(
+                            // 44px tall, reaching into the cell's padding so the row keeps its height.
+                            "-my-2.5 inline-flex min-h-11 items-center rounded font-bold underline underline-offset-2",
+                            focusRing,
+                          )}
                         >
                           {o.id}
                         </Link>
