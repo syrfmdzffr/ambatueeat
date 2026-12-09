@@ -51,6 +51,11 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
   const [redirecting, setRedirecting] = useState(false);
   const payingRef = useRef(false);
   const [failed, setFailed] = useState(false);
+  /**
+   * The order whose split the store refused with SPLIT_LOCKED. In real mode a share with a ToyyibPay
+   * bill (a payment in progress) locks the split before anything shows as paid.
+   */
+  const [lockedOrderId, setLockedOrderId] = useState<string | null>(null);
 
   // Back from the payment page through the back/forward cache: allow paying again.
   useEffect(() => {
@@ -91,9 +96,12 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
   const pendingOrder = order;
   const shares = sharesByOrder[order.id] ?? [];
   const method = shares[0]?.method ?? null;
-  const locked = shares.some((s) => s.paidAt !== null);
+  // A 0-sen share is paid by nobody and does not lock the split (as in the stores).
+  const locked = lockedOrderId === order.id || shares.some((s) => s.paidAt !== null && s.amountSen > 0);
   const paying = sheet !== null || redirecting;
   const myShare = shares.find((s) => s.participantId === me.id) ?? null;
+  // Mine first, then the others in split order.
+  const listed = myShare ? [myShare, ...shares.filter((s) => s !== myShare)] : shares;
   const unpaid = shares.filter((s) => s.paidAt === null).length;
   const participants = [me, ...view.participants.filter((p) => p.id !== me.id)];
   const byId = new Map(view.participants.map((p) => [p.id, p]));
@@ -104,6 +112,8 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
   const status = params.get("status_id");
   const processing = !!returned && returned.paidAt === null && (status === "1" || status === "2");
   const returnFailed = !!returned && returned.paidAt === null && status === "3";
+  // The cart sends here with ?notice=taken when someone else at the table checked out first.
+  const takenNotice = params.get("notice") === "taken";
 
   async function changeSplit(next: SplitMethod, payerId?: string) {
     if (splittingRef.current || locked) return;
@@ -114,8 +124,10 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
       await run((s) => s.setBillShares(pendingOrder.id, next, next === "onePays" ? (payerId ?? me.id) : undefined));
     } catch (err) {
       if (isStoreError(err, "SESSION_CLOSED")) return; // the shell shows the session-ended screen
-      // SPLIT_LOCKED or BAD_TRANSITION: someone paid first; the refresh shows it.
-      if (!isStoreError(err, "SPLIT_LOCKED") && !isStoreError(err, "BAD_TRANSITION")) setFailed(true);
+      // SPLIT_LOCKED: someone paid, or started paying, first. BAD_TRANSITION: the order moved on.
+      // The refresh shows what it can; the lock itself is remembered for the hint.
+      if (isStoreError(err, "SPLIT_LOCKED")) setLockedOrderId(pendingOrder.id);
+      else if (!isStoreError(err, "BAD_TRANSITION")) setFailed(true);
     } finally {
       splittingRef.current = false;
       setSplitting(false);
@@ -125,8 +137,9 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
 
   async function payFailed(err: unknown) {
     if (isStoreError(err, "SESSION_CLOSED")) return;
-    // BAD_TRANSITION: already paid by someone else, or the order moved on; the refresh shows it.
-    if (!isStoreError(err, "BAD_TRANSITION")) {
+    // BAD_TRANSITION: already paid by someone else, or the order moved on. NOT_FOUND: the share was
+    // replaced by a new split meanwhile. Either way the refresh shows the current bill.
+    if (!isStoreError(err, "BAD_TRANSITION") && !isStoreError(err, "NOT_FOUND")) {
       console.error("[diner] payment failed", err);
       setFailed(true);
     }
@@ -180,6 +193,11 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
           {t(returnFailed ? "paymentFailed" : "genericError", lang)}
         </p>
       ) : null}
+      {takenNotice ? (
+        <p role="status" className="rounded-xl bg-brand-50 px-3 py-2.5 text-sm font-semibold">
+          {t("orderTakenByOther", lang)}
+        </p>
+      ) : null}
       {processing ? (
         <p role="status" className="rounded-xl bg-brand-50 px-3 py-2.5 text-sm font-semibold">
           {t("paymentProcessing", lang)}
@@ -207,6 +225,8 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
           ))}
         </div>
 
+        {locked ? <p className="mb-3 text-xs font-semibold text-muted">{t("splitLocked", lang)}</p> : null}
+
         {method === "onePays" && !locked ? (
           <PayerPicker
             participants={participants}
@@ -222,7 +242,7 @@ export function BillScreen({ delay = wait, assign }: BillScreenProps = {}) {
           <p className="border-t border-chip pt-3 text-sm text-muted">{t("chooseSplit", lang)}</p>
         ) : (
           <ul className="flex flex-col">
-            {shares.map((share) => {
+            {listed.map((share) => {
               const isMe = share.participantId === me.id;
               // Shares always belong to session participants; "?" only covers a stale view.
               const participant: Participant = byId.get(share.participantId) ?? {

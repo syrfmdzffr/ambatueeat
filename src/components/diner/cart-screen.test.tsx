@@ -162,8 +162,8 @@ describe("CartScreen", () => {
       return create(sessionId, code);
     });
     fireEvent.click(screen.getByRole("button", { name: /Place order/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Someone at your table already placed this order.");
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith(`/t/${table.qrToken}/bill`));
+    // The bill screen shows the notice (the cart unmounts when the route changes).
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith(`/t/${table.qrToken}/bill?notice=taken`));
     expect(await store.listOrders({ sessionId: session.id })).toHaveLength(1);
   });
 

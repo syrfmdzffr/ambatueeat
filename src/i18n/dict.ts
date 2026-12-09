@@ -114,6 +114,7 @@ export const en = {
   paymentFailed: "Payment was not completed. You can try again.",
   whoPays: "Who pays?",
   chooseSplit: "Choose how to split the bill.",
+  splitLocked: "The split can't change once someone has started paying.",
 
   // Order tracker
   statusPaid: "Paid",
@@ -233,6 +234,7 @@ export const bm: Record<DictKey, string> = {
   paymentFailed: "Pembayaran tidak berjaya. Anda boleh cuba lagi.",
   whoPays: "Siapa bayar?",
   chooseSplit: "Pilih cara membahagi bil.",
+  splitLocked: "Pembahagian bil tidak boleh diubah selepas seseorang mula membayar.",
 
   statusPaid: "Sudah dibayar",
   statusReceived: "Diterima dapur",

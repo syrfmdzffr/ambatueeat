@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { StoreError } from "@/data/store";
 import { formatRM } from "@/domain/money";
 import type { Order } from "@/domain/types";
 import { renderDiner } from "@/test/render-diner";
@@ -22,11 +23,14 @@ afterEach(() => {
 });
 
 /** Me (Aina) with Nasi Lemak, Nabil with 2 Teh Tarik, ordered and split by item (unless `split` is false). */
-async function renderBill(opts: { split?: boolean; search?: (shares: { me: string; nabil: string }) => string } = {}) {
+async function renderBill(
+  opts: { split?: boolean; othersFirst?: boolean; search?: (shares: { me: string; nabil: string }) => string } = {},
+) {
   let order!: Order;
   const ids = { me: "", nabil: "" };
   const r = await renderDiner(<BillScreen delay={instant} />, {
     others: ["Nabil"],
+    othersFirst: opts.othersFirst,
     before: async (store, { session, me, others }) => {
       await store.setCartLine(session.id, me.id, NASI_LEMAK, 1);
       await store.setCartLine(session.id, others[0].id, TEH_TARIK, 2);
@@ -155,6 +159,44 @@ describe("BillScreen", () => {
     await waitFor(() => expect(within(shareRow("Nabil")).getByText("Paid")).toBeInTheDocument());
     for (const name of ["By item", "Equally", "One pays"]) expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(within(shareRow("Nabil")).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("The split can't change once someone has started paying.")).toBeInTheDocument();
+  });
+
+  it("SPLIT_LOCKED from the store (a payment in progress) locks the split and shows the hint", async () => {
+    const { store, order } = await renderBill();
+    expect(screen.queryByText(/split can't change/)).not.toBeInTheDocument();
+    vi.spyOn(store, "setBillShares").mockRejectedValueOnce(new StoreError("SPLIT_LOCKED"));
+    fireEvent.click(screen.getByRole("button", { name: "Equally" }));
+    expect(await screen.findByText("The split can't change once someone has started paying.")).toBeInTheDocument();
+    for (const name of ["By item", "Equally", "One pays"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect((await store.listBillShares(order.id)).map((s) => s.method)).toEqual(["byItem", "byItem"]);
+  });
+
+  it("shows orderTakenByOther from ?notice=taken", async () => {
+    await renderBill({ search: () => "notice=taken" });
+    expect(screen.getByRole("status")).toHaveTextContent("Someone at your table already placed this order.");
+  });
+
+  it("lists my share first", async () => {
+    await renderBill({ othersFirst: true });
+    const rows = screen.getAllByRole("listitem", { name: /^(You|Nabil)$/ });
+    expect(rows.map((r) => within(r).getByText(/^(You|Nabil)$/).textContent)).toEqual(["You", "Nabil"]);
+  });
+
+  it("paying a share that was replaced meanwhile closes the sheet with no error", async () => {
+    const { store, order } = await renderBill();
+    fireEvent.click(screen.getByRole("button", { name: /Pay my share/ }));
+    const sheet = await screen.findByRole("dialog");
+    // Nabil's phone re-splits the bill while my sheet is open: my share id no longer exists.
+    await act(async () => {
+      await store.setBillShares(order.id, "equal");
+    });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Pay now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Equally" })).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect((await store.listBillShares(order.id)).every((s) => s.paidAt === null)).toBe(true);
   });
 
   it("return status alone never shows Paid", async () => {

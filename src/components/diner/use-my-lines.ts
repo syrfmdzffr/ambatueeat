@@ -7,7 +7,6 @@ import { useDiner } from "./diner-context";
 
 export type DinerNotice =
   | { kind: "soldOut"; itemId: string }
-  | { kind: "taken" }
   | { kind: "generic" }
   | null;
 

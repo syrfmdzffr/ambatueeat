@@ -11,7 +11,7 @@ export function NoticeBanner({ notice, items, lang }: { notice: DinerNotice; ite
   const soldOut = notice.kind === "soldOut" ? items.find((i) => i.id === notice.itemId) : undefined;
   const text = soldOut
     ? tf("itemSoldOutNamed", lang, { item: itemName(soldOut, lang) })
-    : t(notice.kind === "taken" ? "orderTakenByOther" : "genericError", lang);
+    : t("genericError", lang);
   return (
     <p role="alert" className="rounded-xl bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-800">
       {text}

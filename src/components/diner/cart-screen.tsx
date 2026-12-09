@@ -81,10 +81,10 @@ export function CartScreen() {
   async function checkoutFailed(err: unknown) {
     if (isStoreError(err, "SESSION_CLOSED")) return; // the shell shows the session-ended screen
     if (isStoreError(err, "EMPTY_CART")) {
-      // Someone else at the table checked out first: their order is the bill.
-      setNotice({ kind: "taken" });
+      // Someone else at the table checked out first: their order is the bill, which says so
+      // (this screen unmounts on the way there, so its own notice would never be seen).
       await refresh().catch(() => undefined);
-      router.push(billHref);
+      router.push(`${billHref}?notice=taken`);
       return;
     }
     if (isStoreError(err, "ITEM_UNAVAILABLE")) {
