@@ -64,18 +64,33 @@ export function rememberedCoDinerIds(sessionId: string, ids: CoDinerIdStore = de
   return ids.get(sessionId) ?? [];
 }
 
+/** ensureCoDiners' seedings still running, by store then session id. */
+const inFlight = new WeakMap<DataStore, Map<string, Promise<Participant[]>>>();
+
 /**
  * Joins any co-diner missing from the session and gives each newly joined one their lines
  * (Zahid: Nasi Lemak Ayam 1 + Teh Tarik 1; Nabil: Nasi Lemak Ayam 1). Idempotent: the co-diners
  * are known by the participant ids remembered in `ids`, never by name, so a real diner called
- * Zahid is never mistaken for one. Returns the co-diners in CO_DINERS order. A sold-out dish is
- * left out of their lines.
+ * Zahid is never mistaken for one. Concurrent calls for one store and session share one seeding.
+ * Returns the co-diners in CO_DINERS order. A sold-out dish is left out of their lines.
  */
-export async function ensureCoDiners(
+export function ensureCoDiners(
   store: DataStore,
   sessionId: string,
   ids: CoDinerIdStore = defaultIds,
 ): Promise<Participant[]> {
+  // Single flight per store and session: React StrictMode runs the diner's load effect twice at
+  // once in dev, and two seedings racing would each see no co-diners yet and both join them.
+  const running = inFlight.get(store) ?? new Map<string, Promise<Participant[]>>();
+  inFlight.set(store, running);
+  const pending = running.get(sessionId);
+  if (pending) return pending;
+  const seeding = seedCoDiners(store, sessionId, ids).finally(() => running.delete(sessionId));
+  running.set(sessionId, seeding);
+  return seeding;
+}
+
+async function seedCoDiners(store: DataStore, sessionId: string, ids: CoDinerIdStore): Promise<Participant[]> {
   const { participants } = await store.getSession(sessionId);
   const remembered = ids.get(sessionId) ?? [];
   const result: Participant[] = [];

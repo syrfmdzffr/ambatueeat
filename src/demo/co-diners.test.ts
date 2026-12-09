@@ -79,6 +79,32 @@ describe("ensureCoDiners", () => {
     );
   });
 
+  it("two concurrent calls (React StrictMode runs the load effect twice) join each co-diner once", async () => {
+    const { store } = setup();
+    const session = await store.openSession(DEMO_TABLE_ID);
+    const ids = memoryCoDinerIds();
+    const [a, b] = await Promise.all([ensureCoDiners(store, session.id, ids), ensureCoDiners(store, session.id, ids)]);
+    expect(b).toEqual(a);
+    const view = await store.getSession(session.id);
+    expect(view.participants.map((p) => p.displayName)).toEqual(["Zahid", "Nabil"]);
+    expect(view.lines).toHaveLength(3);
+    expect(rememberedCoDinerIds(session.id, ids)).toEqual(a.map((p) => p.id));
+    // Once the first seeding has settled, a later call still finds them by id.
+    expect(await ensureCoDiners(store, session.id, ids)).toEqual(a);
+    expect((await store.getSession(session.id)).participants).toHaveLength(2);
+  });
+
+  it("a failed seeding does not stick: the next call tries again", async () => {
+    const { store } = setup();
+    const session = await store.openSession(DEMO_TABLE_ID);
+    const ids = memoryCoDinerIds();
+    const join = vi.spyOn(store, "joinSession").mockRejectedValueOnce(new Error("boom"));
+    await expect(ensureCoDiners(store, session.id, ids)).rejects.toThrow("boom");
+    join.mockRestore();
+    const coDiners = await ensureCoDiners(store, session.id, ids);
+    expect(coDiners.map((p) => p.displayName)).toEqual(["Zahid", "Nabil"]);
+  });
+
   it("remembers the co-diners by id, so a real diner named Zahid is not taken for one", async () => {
     const { store } = setup();
     const session = await store.openSession(DEMO_TABLE_ID);
