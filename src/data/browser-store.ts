@@ -12,6 +12,17 @@ import {
   type PromotionInput,
   type TableInput,
 } from "@/domain/admin-input";
+import {
+  computeInsights,
+  insightWindows,
+  kitchenStats,
+  pairRules,
+  publicPairs,
+  type Insights,
+  type InsightsRange,
+  type KitchenStats,
+  type PublicPair,
+} from "@/domain/insights";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import { mytDayStart } from "@/domain/myt";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
@@ -129,6 +140,10 @@ export class BrowserStore implements DataStore {
   private lastRaw: string | null = null;
   /** Set when storage refuses a write; from then on the store runs in memory only. */
   private storageFailed = false;
+  /** Bumped on every write this store makes; with the state object's identity it keys the memos. */
+  private writeEpoch = 0;
+  /** getPairings' last answer, valid while state, writeEpoch and the Malaysia day stay the same. */
+  private pairsMemo: { state: DemoState; epoch: number; day: number; pairs: PublicPair[] } | null = null;
 
   constructor(opts: BrowserStoreOptions = {}) {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
@@ -231,6 +246,7 @@ export class BrowserStore implements DataStore {
 
   /** Runs a write against the latest state and persists it. */
   private write<T>(fn: (s: DemoState) => T): T {
+    this.writeEpoch++;
     const result = fn(this.load());
     this.save();
     return result;
@@ -528,6 +544,37 @@ export class BrowserStore implements DataStore {
     checkPage(page);
     const all = this.filterOrders(this.load(), filter);
     return { orders: clone(all.slice(page.offset, page.offset + page.limit)), total: all.length };
+  }
+
+  // -------------------------------------------------------------------------
+  // Insights: computed from the stored orders on every call and never stored.
+
+  async getInsights(range: InsightsRange): Promise<Insights> {
+    const s = this.load();
+    const insights = computeInsights(s.orders, s.items, range, this.now());
+    if (insights === null) throw new StoreError("BAD_REQUEST", "invalid insights range");
+    return clone(insights);
+  }
+
+  /**
+   * Memoised until this store writes, another tab's write replaces the state, or the Malaysia day
+   * turns. Keyed on writes rather than order count, so a payment or a cancellation (which adds no
+   * order) still recomputes.
+   */
+  async getPairings(): Promise<PublicPair[]> {
+    const s = this.load();
+    const now = this.now();
+    const day = mytDayStart(now.getTime());
+    const memo = this.pairsMemo;
+    if (memo && memo.state === s && memo.epoch === this.writeEpoch && memo.day === day) return clone(memo.pairs);
+    const window = insightWindows({ preset: "30d" }, now)!.current;
+    const pairs = publicPairs(pairRules(s.orders, window), s.items);
+    this.pairsMemo = { state: s, epoch: this.writeEpoch, day, pairs };
+    return clone(pairs);
+  }
+
+  async getKitchenStats(): Promise<KitchenStats> {
+    return kitchenStats(this.load().orders, this.now());
   }
 
   async setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {

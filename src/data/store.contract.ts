@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { calcTotals } from "@/domain/pricing";
 import { splitBill } from "@/domain/split";
 import { itemInputOf, type ItemInput, type PromotionInput } from "@/domain/admin-input";
+import { computeInsights } from "@/domain/insights";
 import type { DiningTable } from "@/domain/types";
 import type { DataStore, StoreErrorCode } from "./store";
 
@@ -67,6 +68,16 @@ const sumOf = (shares: { amountSen: number }[]) => shares.reduce((s, x) => s + x
 export interface ContractFixtures {
   /** Sets a menu item's price straight in the store's data (for free and 1-sen dishes). */
   setItemPrice(store: DataStore, itemId: string, priceSen: number): Promise<void>;
+  /**
+   * The store's clock as of now. Clocks may move on between reads, so the contract only uses it
+   * to bound the instant a store read its own clock.
+   */
+  now(): Date;
+}
+
+export interface ContractOptions {
+  /** Temporary: skips the insights cases for a store that does not have the aggregates yet. */
+  skipInsights?: boolean;
 }
 
 /** A valid new dish in the seed's Rice category. */
@@ -100,6 +111,7 @@ export function runStoreContract(
   name: string,
   make: () => Promise<DataStore>,
   fixtures: ContractFixtures,
+  options: ContractOptions = {},
 ): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
@@ -836,6 +848,74 @@ export function runStoreContract(
         ]) {
           await expectStoreError(store.pageOrders(filter, page), "BAD_REQUEST");
         }
+      });
+    });
+
+    (options.skipInsights ? describe.skip : describe)("insights", () => {
+      it("getInsights refuses an invalid range", async () => {
+        const store = await make();
+        await expectStoreError(store.getInsights({ from: "2026-12-09", to: "2026-12-01" }), "BAD_REQUEST");
+      });
+
+      it("a newly paid order shows in today's KPIs", async () => {
+        const store = await make();
+        const before = (await store.getInsights({ preset: "today" })).kpis;
+        const { session } = await sessionWithCart(store);
+        const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+        await serve(store, order.id);
+        const after = (await store.getInsights({ preset: "today" })).kpis;
+        expect(after.orders).toBe(before.orders + 1);
+        expect(after.salesSen).toBe(before.salesSen + order.totalSen);
+      });
+
+      it("a cancelled order is not a sale", async () => {
+        const store = await make();
+        const before = (await store.getInsights({ preset: "today" })).kpis;
+        const { session } = await sessionWithCart(store);
+        const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+        await store.updateOrderStatus(order.id, "Cancelled");
+        const after = (await store.getInsights({ preset: "today" })).kpis;
+        expect(after.orders).toBe(before.orders);
+        expect(after.salesSen).toBe(before.salesSen);
+      });
+
+      it("insights match the domain over listOrders", async () => {
+        const store = await make();
+        const orders = await store.listOrders();
+        const items = await store.listItems();
+        const from = fixtures.now().getTime();
+        const got = await store.getInsights({ preset: "7d" });
+        const to = fixtures.now().getTime();
+        // A 7-day window ends at the instant the store read its clock.
+        const now = Date.parse(got.current.until);
+        expect(now).toBeGreaterThanOrEqual(from);
+        expect(now).toBeLessThanOrEqual(to);
+        expect(got).toEqual(computeInsights(orders, items, { preset: "7d" }, new Date(now)));
+        expect(got.kpis.orders).toBeGreaterThan(0);
+      });
+
+      it("pairings are menu-level only", async () => {
+        const store = await make();
+        const pairs = await store.getPairings();
+        expect(pairs.length).toBeGreaterThan(0);
+        const listed = new Set((await store.listItems()).filter((i) => !i.archived).map((i) => i.id));
+        for (const p of pairs) {
+          expect(Object.keys(p).sort()).toEqual(["confidence", "itemId", "withItemId"]);
+          expect(listed.has(p.itemId)).toBe(true);
+          expect(listed.has(p.withItemId)).toBe(true);
+        }
+      });
+
+      it("kitchen stats count today's ready orders", async () => {
+        const store = await make();
+        const before = await store.getKitchenStats();
+        const { session } = await sessionWithCart(store);
+        const order = await store.markOrderPaid((await store.createOrder(session.id)).id);
+        await store.updateOrderStatus(order.id, "Cooking");
+        await store.updateOrderStatus(order.id, "Ready");
+        const after = await store.getKitchenStats();
+        expect(after.readyToday).toBe(before.readyToday + 1);
+        expect(after.avgPrepSecToday).not.toBeNull();
       });
     });
 

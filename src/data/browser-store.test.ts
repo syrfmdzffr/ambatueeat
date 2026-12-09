@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { itemInputOf } from "@/domain/admin-input";
+import { pairRules } from "@/domain/insights";
 import type { AppEvent, EventBus } from "@/realtime/events";
 import { BrowserStore, STORAGE_KEY } from "./browser-store";
 import { buildSeed } from "./seed";
 import { runStoreContract } from "./store.contract";
+
+// pairRules stays real, wrapped in a spy so the memo test can count its runs.
+vi.mock("@/domain/insights", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/domain/insights")>();
+  return { ...actual, pairRules: vi.fn(actual.pairRules) };
+});
 
 const fixedNow = () => new Date("2026-12-09T06:00:00.000Z"); // 2pm in Kuala Lumpur
 
@@ -29,12 +36,20 @@ class MemoryStorage implements Storage {
   }
 }
 
+/**
+ * The contract's clock: 2 PM in Kuala Lumpur, a millisecond later on every read, so an order
+ * created "now" is already in the past when the next aggregate reads the clock (windows end
+ * at now, exclusive), as it is on a real clock.
+ */
+let contractTick = 0;
+const contractNow = () => new Date(fixedNow().getTime() + contractTick++);
+
 const storageOf = new WeakMap<object, MemoryStorage>();
 runStoreContract(
   "BrowserStore",
   async () => {
     const storage = new MemoryStorage();
-    const store = new BrowserStore({ storage, now: fixedNow });
+    const store = new BrowserStore({ storage, now: contractNow });
     storageOf.set(store, storage);
     return store;
   },
@@ -46,6 +61,7 @@ runStoreContract(
       state.items.find((i: { id: string }) => i.id === itemId).priceSen = priceSen;
       storage.setItem(STORAGE_KEY, JSON.stringify(state));
     },
+    now: contractNow,
   },
 );
 
@@ -233,6 +249,41 @@ describe("BrowserStore", () => {
       { type: "catalog.changed", kind: "menu" },
       { type: "cart.changed", sessionId: session.id },
     ]);
+  });
+
+  it("aggregates do not change what is stored", async () => {
+    const storage = new MemoryStorage();
+    const store = new BrowserStore({ storage, now: fixedNow });
+    await placePaidOrder(store);
+    const before = storage.getItem(STORAGE_KEY);
+    expect(before).not.toBeNull();
+    await store.getInsights({ preset: "30d" });
+    await store.getPairings();
+    await store.getKitchenStats();
+    expect(storage.getItem(STORAGE_KEY)).toBe(before);
+  });
+
+  it("pairings are memoised until an order changes", async () => {
+    const store = new BrowserStore({ storage: new MemoryStorage(), now: fixedNow });
+    const order = await placePaidOrder(store);
+    await store.updateOrderStatus(order.id, "Cancelled");
+    const pendingTable = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(pendingTable.id);
+    const p = await store.joinSession(session.id, "Aina");
+    const [item] = await store.listItems();
+    await store.setCartLine(session.id, p.id, item.id, 1);
+    const pending = await store.createOrder(session.id);
+
+    const spy = vi.mocked(pairRules);
+    spy.mockClear();
+    const first = await store.getPairings();
+    expect(await store.getPairings()).toEqual(first);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    // Paying changes no order count or id, yet the pairs must be recomputed.
+    await store.markOrderPaid(pending.id);
+    await store.getPairings();
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   describe("stale seed", () => {

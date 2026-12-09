@@ -13,6 +13,7 @@ import {
   type PromotionInput,
   type TableInput,
 } from "@/domain/admin-input";
+import type { Insights, KitchenStats, PublicPair } from "@/domain/insights";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
@@ -744,6 +745,19 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore {
     }
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
     return toOrder(row);
+  }
+
+  // Insights land in PrismaStore in plan 5 task 4; the contract skips them until then.
+  getInsights(): Promise<Insights> {
+    throw new Error("plan 5 task 4");
+  }
+
+  getPairings(): Promise<PublicPair[]> {
+    throw new Error("plan 5 task 4");
+  }
+
+  getKitchenStats(): Promise<KitchenStats> {
+    throw new Error("plan 5 task 4");
   }
 
   async pageOrders(filter: OrderFilter, page: { offset: number; limit: number }): Promise<OrderPage> {

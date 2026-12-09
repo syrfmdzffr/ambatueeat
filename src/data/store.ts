@@ -8,6 +8,7 @@ import type {
   PromotionInput,
   TableInput,
 } from "@/domain/admin-input";
+import type { Insights, InsightsRange, KitchenStats, PublicPair } from "@/domain/insights";
 import { newQrToken } from "@/domain/qr";
 import { SplitError } from "@/domain/split";
 import type {
@@ -166,6 +167,17 @@ export interface DataStore {
    * offset is an integer >= 0 and limit an integer 1-100.
    */
   pageOrders(filter: OrderFilter, page: { offset: number; limit: number }): Promise<OrderPage>;
+
+  // ---------------------------------------------------------------------------
+  // Insights. Read-only aggregates on the store's own clock; real mode computes them on the
+  // server, so the browser only ever receives the aggregate.
+
+  /** Aggregates for the range on the store's own clock. BAD_REQUEST for an invalid range (insightWindows null). */
+  getInsights(range: InsightsRange): Promise<Insights>;
+  /** Public rules over the last 30 days (publicPairs of pairRules). Menu-level only. */
+  getPairings(): Promise<PublicPair[]>;
+  /** Average paid→ready today (Malaysia day) and how many orders became ready today. */
+  getKitchenStats(): Promise<KitchenStats>;
 }
 
 /**
