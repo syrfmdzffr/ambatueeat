@@ -1,5 +1,6 @@
 import { MYT_OFFSET_MS, mytDayStart } from "@/domain/myt";
 import { formatOrderId } from "@/domain/order-status";
+import { QR_ALPHABET } from "@/domain/qr";
 import { calcTotals } from "@/domain/pricing";
 import type {
   Category,
@@ -417,8 +418,6 @@ const REMARKS_SPICY = ["Kurang pedas", "Less spicy please", "Extra pedas", "Samb
 const REMARKS_DRINK = ["Kurang manis", "Less ice", "Tak nak ais"];
 
 // ---------------------------------------------------------------------------
-
-const QR_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 
 function qrToken(rng: Rng): string {
   let s = "";
