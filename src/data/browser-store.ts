@@ -14,6 +14,7 @@ import type {
   Promotion,
   TableSession,
 } from "@/domain/types";
+import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
 import { buildSeed, type SeedData } from "./seed";
 import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
 
@@ -31,6 +32,8 @@ export interface BrowserStoreOptions {
   /** Defaults to globalThis.localStorage when present; null keeps data in memory only. */
   storage?: Storage | null;
   now?: () => Date;
+  /** Announces each successful write (demo mode: a BroadcastChannel bus shared by tabs). */
+  bus?: EventBus;
 }
 
 const ARRAY_FIELDS = [
@@ -80,6 +83,7 @@ const seqOf = (orderId: string) => Number(orderId.slice(2)) || 0;
 export class BrowserStore implements DataStore {
   private readonly storage: Storage | null;
   private readonly now: () => Date;
+  private readonly bus: EventBus | undefined;
   private state: DemoState;
   /** The raw string last read from or written to storage; lets reads skip re-parsing. */
   private lastRaw: string | null = null;
@@ -89,6 +93,7 @@ export class BrowserStore implements DataStore {
   constructor(opts: BrowserStoreOptions = {}) {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.now = opts.now ?? (() => new Date());
+    this.bus = opts.bus;
     this.state = this.freshState();
     this.load();
   }
@@ -97,6 +102,17 @@ export class BrowserStore implements DataStore {
   reset(): void {
     this.state = this.freshState();
     this.save();
+    this.publish({ type: "demo.reset" });
+  }
+
+  /** Called only after a write succeeded and was persisted. */
+  private publish(e: AppEvent): void {
+    publishSafely(this.bus, e);
+  }
+
+  private publishOrder(order: Order): Order {
+    this.publish({ type: "order.changed", order: clone(order) });
+    return order;
   }
 
   // -------------------------------------------------------------------------
@@ -212,12 +228,14 @@ export class BrowserStore implements DataStore {
   }
 
   async joinSession(sessionId: string, displayName: string): Promise<Participant> {
-    return this.write((s) => {
+    const participant = this.write((s) => {
       this.sessionOf(s, sessionId);
       const participant: Participant = { id: randomId("part"), sessionId, displayName: displayName.trim() };
       s.participants.push(participant);
       return clone(participant);
     });
+    this.publish({ type: "cart.changed", sessionId });
+    return participant;
   }
 
   async getSession(sessionId: string): Promise<SessionView> {
@@ -259,6 +277,7 @@ export class BrowserStore implements DataStore {
         s.cartLines.push({ sessionId, participantId, itemId, qty: n, remarks: remarks ?? "" });
       }
     });
+    this.publish({ type: "cart.changed", sessionId });
   }
 
   async findPromo(code: string): Promise<Promotion | null> {
@@ -267,7 +286,7 @@ export class BrowserStore implements DataStore {
   }
 
   async createOrder(sessionId: string, promoCode?: string): Promise<Order> {
-    return this.write((s) => {
+    const order = this.write((s) => {
       const session = this.sessionOf(s, sessionId);
       const lines = s.cartLines.filter((l) => l.sessionId === sessionId);
       if (lines.length === 0) throw new StoreError("EMPTY_CART");
@@ -311,23 +330,26 @@ export class BrowserStore implements DataStore {
       s.cartLines = s.cartLines.filter((l) => l.sessionId !== sessionId);
       return clone(order);
     });
+    return this.publishOrder(order);
   }
 
   async markOrderPaid(orderId: string): Promise<Order> {
-    return this.write((s) => {
+    const order = this.write((s) => {
       const order = this.orderOf(s, orderId);
       if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
       this.applyTransition(s, order, "New");
       return clone(order);
     });
+    return this.publishOrder(order);
   }
 
   async updateOrderStatus(orderId: string, to: OrderStatus): Promise<Order> {
-    return this.write((s) => {
+    const order = this.write((s) => {
       const order = this.orderOf(s, orderId);
       this.applyTransition(s, order, to);
       return clone(order);
     });
+    return this.publishOrder(order);
   }
 
   /** Validates and applies a status change, with its timestamp and table/session side effects. */

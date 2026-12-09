@@ -15,6 +15,8 @@ import type {
   TableSession,
 } from "@/domain/types";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
+import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
 import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
 
@@ -22,6 +24,8 @@ type Tx = Prisma.TransactionClient;
 
 export interface PrismaStoreOptions {
   now?: () => Date;
+  /** Where committed writes are announced. Defaults to the process-wide serverBus (streamed by /api/events). */
+  bus?: EventBus;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,12 +202,25 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
 
 export class PrismaStore implements DataStore {
   private readonly now: () => Date;
+  private readonly bus: EventBus;
 
   constructor(
     private readonly prisma: PrismaClient,
     opts: PrismaStoreOptions = {},
   ) {
     this.now = opts.now ?? (() => new Date());
+    this.bus = opts.bus ?? serverBus;
+  }
+
+  /** Called only after the write's transaction committed. */
+  private publish(e: AppEvent): void {
+    publishSafely(this.bus, e);
+  }
+
+  private publishOrder(order: Order): Order {
+    // Subscribers get their own copy, so none can change what the caller receives.
+    this.publish({ type: "order.changed", order: structuredClone(order) });
+    return order;
   }
 
   async listCategories(): Promise<Category[]> {
@@ -243,13 +260,15 @@ export class PrismaStore implements DataStore {
   }
 
   async joinSession(sessionId: string, displayName: string): Promise<Participant> {
-    return this.prisma.$transaction(async (tx) => {
+    const participant = await this.prisma.$transaction(async (tx) => {
       await this.requireSession(tx, sessionId);
       const row = await tx.participant.create({
         data: { id: randomId("part"), sessionId, displayName: displayName.trim(), joinedAt: this.now() },
       });
       return toParticipant(row);
     });
+    this.publish({ type: "cart.changed", sessionId });
+    return participant;
   }
 
   async getSession(sessionId: string): Promise<SessionView> {
@@ -295,6 +314,7 @@ export class PrismaStore implements DataStore {
         update: remarks === undefined ? { qty: n } : { qty: n, remarks },
       });
     });
+    this.publish({ type: "cart.changed", sessionId });
   }
 
   async findPromo(code: string): Promise<Promotion | null> {
@@ -303,7 +323,7 @@ export class PrismaStore implements DataStore {
   }
 
   async createOrder(sessionId: string, promoCode?: string): Promise<Order> {
-    return this.prisma.$transaction(async (tx) => {
+    const order = await this.prisma.$transaction(async (tx) => {
       const session = await this.requireSession(tx, sessionId);
       const lines = await tx.cartLine.findMany({
         where: { sessionId },
@@ -350,21 +370,24 @@ export class PrismaStore implements DataStore {
       await tx.cartLine.deleteMany({ where: { sessionId } });
       return toOrder(row);
     });
+    return this.publishOrder(order);
   }
 
   async markOrderPaid(orderId: string): Promise<Order> {
-    return this.prisma.$transaction(async (tx) => {
+    const order = await this.prisma.$transaction(async (tx) => {
       const order = await this.requireOrder(tx, orderId);
       if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
       return this.applyTransition(tx, order, "New");
     });
+    return this.publishOrder(order);
   }
 
   async updateOrderStatus(orderId: string, to: OrderStatus): Promise<Order> {
-    return this.prisma.$transaction(async (tx) => {
+    const order = await this.prisma.$transaction(async (tx) => {
       const order = await this.requireOrder(tx, orderId);
       return this.applyTransition(tx, order, to);
     });
+    return this.publishOrder(order);
   }
 
   async getOrder(orderId: string): Promise<Order | null> {

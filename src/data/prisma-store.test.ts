@@ -10,6 +10,8 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { createPrismaClient } from "./prisma-client";
 import { PrismaStore, seedDatabase } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
+import type { AppEvent } from "@/realtime/events";
+import { serverBus } from "@/realtime/server-bus";
 
 const root = path.resolve(__dirname, "../..");
 let dir = "";
@@ -128,5 +130,45 @@ describe("PrismaStore", () => {
     expect(cancelled.cancelledAt).not.toBeNull();
     expect((await store.listTables()).find((t) => t.id === table.id)?.status).toBe("Available");
     expect((await store.getSession(session.id)).session.closedAt).toBeNull();
+  });
+
+  it("publishes to an injected bus only after committed writes", async () => {
+    const events: AppEvent[] = [];
+    const store = new PrismaStore(freshClient(), {
+      bus: { publish: (e) => void events.push(e), subscribe: () => () => {} },
+    });
+    const table = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(table.id);
+    const p = await store.joinSession(session.id, "Aina");
+    const [item] = await store.listItems();
+    await store.setCartLine(session.id, p.id, item.id, 1);
+    const order = await store.createOrder(session.id);
+    const paid = await store.markOrderPaid(order.id);
+    const before = events.length;
+    await expect(store.updateOrderStatus(order.id, "Ready")).rejects.toMatchObject({ code: "BAD_TRANSITION" });
+    await expect(store.createOrder(session.id)).rejects.toMatchObject({ code: "EMPTY_CART" });
+    expect(events).toHaveLength(before);
+    const cooking = await store.updateOrderStatus(order.id, "Cooking");
+    expect(events).toEqual([
+      { type: "cart.changed", sessionId: session.id },
+      { type: "cart.changed", sessionId: session.id },
+      { type: "order.changed", order },
+      { type: "order.changed", order: paid },
+      { type: "order.changed", order: cooking },
+    ]);
+  });
+
+  it("publishes to serverBus by default", async () => {
+    const store = new PrismaStore(freshClient());
+    const seen: AppEvent[] = [];
+    const off = serverBus.subscribe((e) => seen.push(e));
+    try {
+      const table = (await store.listTables()).find((t) => t.status === "Available")!;
+      const session = await store.openSession(table.id);
+      await store.joinSession(session.id, "Aina");
+      expect(seen).toEqual([{ type: "cart.changed", sessionId: session.id }]);
+    } finally {
+      off();
+    }
   });
 });
