@@ -3,7 +3,7 @@
 // (isDemoMode, fixed at build time by next.config.ts) and passes it in as `demo`:
 //   demo  -> BrowserStore (memory + localStorage) + BroadcastChannel bus shared by tabs
 //   real  -> HttpStore (/api routes) + SSE bus on /api/events
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createBrowserBus } from "@/realtime/browser-bus";
 import type { EventBus } from "@/realtime/events";
 import { createSseBus } from "@/realtime/sse-bus";
@@ -14,6 +14,9 @@ import type { DataStore } from "./store";
 interface StoreContextValue {
   store: DataStore;
   bus: EventBus;
+}
+
+interface OwnedStoreContext extends StoreContextValue {
   /** Releases the bus (BroadcastChannel). The SSE bus closes itself when its last subscriber leaves. */
   close(): void;
 }
@@ -37,7 +40,7 @@ function lazyBrowserStore(make: () => BrowserStore): BrowserStore {
   });
 }
 
-function createStoreContext(demo: boolean): StoreContextValue {
+function createStoreContext(demo: boolean): OwnedStoreContext {
   if (demo) {
     const bus = createBrowserBus();
     return { store: lazyBrowserStore(() => new BrowserStore({ bus })), bus, close: () => bus.close() };
@@ -60,6 +63,27 @@ export function StoreProvider({ demo, children }: { demo: boolean; children: Rea
     };
   }, [value]);
 
+  return (
+    <StoreContextProvider store={value.store} bus={value.bus}>
+      {children}
+    </StoreContextProvider>
+  );
+}
+
+/**
+ * Hands a given store and bus to useStore/useBus. StoreProvider renders it; tests use it directly
+ * (src/test/render-diner.tsx) with a BrowserStore and bus they own. The caller closes the bus.
+ */
+export function StoreContextProvider({
+  store,
+  bus,
+  children,
+}: {
+  store: DataStore;
+  bus: EventBus;
+  children: ReactNode;
+}) {
+  const value = useMemo(() => ({ store, bus }), [store, bus]);
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 

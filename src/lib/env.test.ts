@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isDemoMode, paymentProvider } from "./env";
+import { clientPaymentKind, isDemoMode, paymentProvider, paymentProviderFromEnv } from "./env";
 
 describe("isDemoMode", () => {
   beforeEach(() => {
@@ -62,5 +62,40 @@ describe("paymentProvider", () => {
   it("fails closed: an unknown value is not mock", () => {
     vi.stubEnv("PAYMENT_PROVIDER", "stripe");
     expect(paymentProvider()).toBe("toyyibpay");
+  });
+});
+
+describe("paymentProviderFromEnv", () => {
+  it("defaults to mock and normalises case and spaces", () => {
+    expect(paymentProviderFromEnv({})).toBe("mock");
+    expect(paymentProviderFromEnv({ PAYMENT_PROVIDER: "ToyyibPay " })).toBe("toyyibpay");
+    expect(paymentProviderFromEnv({ PAYMENT_PROVIDER: "stripe" })).toBe("toyyibpay");
+  });
+});
+
+describe("clientPaymentKind", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("follows the build-time NEXT_PUBLIC_AMBATUEEAT_PAYMENTS flag when it is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_PAYMENTS", "toyyibpay");
+    expect(clientPaymentKind()).toBe("toyyibpay");
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_PAYMENTS", "mock");
+    expect(clientPaymentKind()).toBe("mock");
+  });
+
+  it("is mock in demo mode even with PAYMENT_PROVIDER=toyyibpay", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_PAYMENTS", undefined);
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", "true");
+    vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
+    expect(clientPaymentKind()).toBe("mock");
+  });
+
+  it("uses the env rule in real mode when the flag is absent", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_PAYMENTS", undefined);
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", "false");
+    vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
+    expect(clientPaymentKind()).toBe("toyyibpay");
   });
 });

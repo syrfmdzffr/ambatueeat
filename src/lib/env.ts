@@ -22,10 +22,27 @@ export function isDemoMode(): boolean {
 export type PaymentProvider = "mock" | "toyyibpay";
 
 /**
- * Server-only. PAYMENT_PROVIDER: "mock" (the default when unset) or "toyyibpay".
+ * The PAYMENT_PROVIDER rule: "mock" (the default when unset) or "toyyibpay", ignoring case and spaces.
  * Fails closed: any other value counts as "toyyibpay", so a typo never re-enables mock payments.
  */
-export function paymentProvider(): PaymentProvider {
-  const v = (process.env.PAYMENT_PROVIDER ?? "").trim().toLowerCase();
+export function paymentProviderFromEnv(env: Record<string, string | undefined>): PaymentProvider {
+  const v = (env.PAYMENT_PROVIDER ?? "").trim().toLowerCase();
   return v === "" || v === "mock" ? "mock" : "toyyibpay";
+}
+
+/** Server-only. The payment provider from PAYMENT_PROVIDER (see paymentProviderFromEnv). */
+export function paymentProvider(): PaymentProvider {
+  return paymentProviderFromEnv(process.env);
+}
+
+/**
+ * Which payment flow the browser shows. Reads the build-time flag NEXT_PUBLIC_AMBATUEEAT_PAYMENTS
+ * (set by next.config.ts; a plain `process.env.X` access so the inlining works) and falls back,
+ * as in tests, to: demo mode is always "mock", otherwise the PAYMENT_PROVIDER rule.
+ * Only says which screen to show; the server alone decides whether a share is paid.
+ */
+export function clientPaymentKind(): PaymentProvider {
+  const built = process.env.NEXT_PUBLIC_AMBATUEEAT_PAYMENTS;
+  if (built === "mock" || built === "toyyibpay") return built;
+  return isDemoMode() ? "mock" : paymentProviderFromEnv(process.env);
 }

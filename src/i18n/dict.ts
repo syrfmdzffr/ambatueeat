@@ -45,6 +45,76 @@ export const en = {
 
   // Language toggle
   language: "Language",
+
+  // ---- Diner app (plan 2) ----
+
+  // Menu
+  menuTitle: "What are you craving?",
+  tableLabel: "Table {name}",
+  sharedCart: "{n} people sharing this table's cart: {names}",
+  you: "You",
+  soldOut: "Sold out",
+  noResults: "No dishes match \"{q}\"",
+  cartSummary: "View cart · {n} items",
+  cartEmpty: "The cart is empty. Add dishes from the menu.",
+
+  // Cart and checkout
+  remarksPlaceholder: "Remarks, e.g. less spicy",
+  increase: "Add one {item}",
+  decrease: "Remove one {item}",
+  voucher: "Voucher code",
+  applyVoucher: "Apply",
+  promoInvalid: "This voucher is not valid or has expired.",
+  promoApplied: "{code} applied: {percent}% off",
+  subtotal: "Subtotal",
+  serviceCharge: "Service charge (5%)",
+  discount: "Discount",
+  total: "Total",
+  placeOrder: "Place order · {total}",
+  orderTakenByOther: "Someone at your table already placed this order.",
+  itemSoldOutNamed: "{item} just sold out. Remove it to continue.",
+  oftenOrderedWith: "Often ordered with",
+
+  // Join and session
+  joinTitle: "Who's eating?",
+  joinName: "Your name",
+  joinButton: "Join table",
+  tableNotFoundTitle: "Table not found",
+  tableNotFoundBody: "This QR code is not one of ours. Ask the staff for help.",
+  sessionEndedTitle: "This table's order is complete",
+  sessionEndedBody: "Thanks for dining with us.",
+  startNewOrder: "Start a new order",
+
+  // Bill and payment
+  splitTitle: "Split the bill",
+  splitByItem: "By item",
+  splitEqual: "Equally",
+  splitOnePays: "One pays",
+  totalInclService: "Total {total} incl. 5% service",
+  paid: "Paid",
+  notPaid: "Not paid",
+  payFor: "Pay for {name}",
+  payMyShareAmount: "Pay my share · {amount}",
+  waitingForOthers: "Waiting for {n} more to pay",
+  sentToKitchen: "Paid. Your order is with the kitchen.",
+  noBill: "No bill yet. Place an order from the cart.",
+  mockPayTitle: "Simulated payment",
+  mockPayNote: "Demo only: no real money moves.",
+  payNow: "Pay now",
+  cancel: "Cancel",
+  paymentProcessing: "Confirming your payment…",
+  paymentFailed: "Payment was not completed. You can try again.",
+
+  // Order tracker
+  statusPaid: "Paid",
+  statusReceived: "Received by kitchen",
+  orderHeading: "Order #{id} · {table}",
+  readyAround: "Ready around {time}",
+  noOrdersYet: "No orders yet.",
+  orderCancelled: "This order was cancelled.",
+
+  // Errors
+  genericError: "Something went wrong. Please try again.",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -85,12 +155,87 @@ export const bm: Record<DictKey, string> = {
   allergenGluten: "Gluten",
 
   language: "Bahasa",
+
+  // Diner app (plan 2)
+  menuTitle: "Nak makan apa hari ini?",
+  tableLabel: "Meja {name}",
+  sharedCart: "{n} orang berkongsi troli meja ini: {names}",
+  you: "Anda",
+  soldOut: "Habis dijual",
+  noResults: "Tiada hidangan sepadan dengan \"{q}\"",
+  cartSummary: "Lihat troli · {n} item",
+  cartEmpty: "Troli kosong. Tambah hidangan dari menu.",
+
+  remarksPlaceholder: "Catatan, cth. kurang pedas",
+  increase: "Tambah satu {item}",
+  decrease: "Kurangkan satu {item}",
+  voucher: "Kod baucar",
+  applyVoucher: "Guna",
+  promoInvalid: "Baucar ini tidak sah atau telah tamat tempoh.",
+  promoApplied: "{code} digunakan: diskaun {percent}%",
+  subtotal: "Subjumlah",
+  serviceCharge: "Caj perkhidmatan (5%)",
+  discount: "Diskaun",
+  total: "Jumlah",
+  placeOrder: "Buat pesanan · {total}",
+  orderTakenByOther: "Seseorang di meja anda sudah membuat pesanan ini.",
+  itemSoldOutNamed: "{item} baru sahaja habis. Buang untuk teruskan.",
+  oftenOrderedWith: "Selalu dipesan bersama",
+
+  joinTitle: "Siapa yang makan?",
+  joinName: "Nama anda",
+  joinButton: "Sertai meja",
+  tableNotFoundTitle: "Meja tidak dijumpai",
+  tableNotFoundBody: "Kod QR ini bukan milik kami. Minta bantuan kakitangan.",
+  sessionEndedTitle: "Pesanan meja ini telah selesai",
+  sessionEndedBody: "Terima kasih kerana menjamu selera.",
+  startNewOrder: "Mula pesanan baharu",
+
+  splitTitle: "Bahagi bil",
+  splitByItem: "Ikut item",
+  splitEqual: "Sama rata",
+  splitOnePays: "Seorang bayar",
+  totalInclService: "Jumlah {total} termasuk 5% perkhidmatan",
+  paid: "Sudah bayar",
+  notPaid: "Belum bayar",
+  payFor: "Bayar untuk {name}",
+  payMyShareAmount: "Bayar bahagian saya · {amount}",
+  waitingForOthers: "Menunggu {n} lagi membayar",
+  sentToKitchen: "Sudah dibayar. Pesanan anda di dapur.",
+  noBill: "Belum ada bil. Buat pesanan dari troli.",
+  mockPayTitle: "Pembayaran simulasi",
+  mockPayNote: "Demo sahaja: tiada wang sebenar.",
+  payNow: "Bayar sekarang",
+  cancel: "Batal",
+  paymentProcessing: "Mengesahkan pembayaran anda…",
+  paymentFailed: "Pembayaran tidak berjaya. Anda boleh cuba lagi.",
+
+  statusPaid: "Sudah dibayar",
+  statusReceived: "Diterima dapur",
+  orderHeading: "Pesanan #{id} · {table}",
+  readyAround: "Siap sekitar {time}",
+  noOrdersYet: "Belum ada pesanan.",
+  orderCancelled: "Pesanan ini telah dibatalkan.",
+
+  genericError: "Ada masalah. Sila cuba lagi.",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
 
 export function t(key: DictKey, lang: Lang): string {
   return dicts[lang][key] ?? en[key];
+}
+
+/** t() with `{name}` placeholders filled from vars. Placeholders with no matching var stay as they are. */
+export function tf(key: DictKey, lang: Lang, vars: Record<string, string | number>): string {
+  return t(key, lang).replace(/\{(\w+)\}/g, (whole, name: string) =>
+    Object.hasOwn(vars, name) ? String(vars[name]) : whole,
+  );
+}
+
+/** "Spicy 2/3" / "Pedas 2/3". */
+export function spiceLabel(level: 1 | 2 | 3, lang: Lang): string {
+  return `${t("spicy", lang)} ${level}/3`;
 }
 
 const allergenKeys: Record<string, DictKey> = {

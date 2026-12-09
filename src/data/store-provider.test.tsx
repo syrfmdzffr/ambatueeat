@@ -3,7 +3,8 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserStore } from "./browser-store";
 import { HttpStore } from "./http-store";
-import { StoreProvider, useBus, useStore } from "./store-provider";
+import { createBrowserBus } from "@/realtime/browser-bus";
+import { StoreContextProvider, StoreProvider, useBus, useStore } from "./store-provider";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -106,5 +107,21 @@ describe("StoreProvider", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => render(<Probe onReady={() => {}} />)).toThrow(/StoreProvider/);
     spy.mockRestore();
+  });
+});
+
+describe("StoreContextProvider", () => {
+  it("hands its own store and bus to useStore and useBus", () => {
+    const store = new BrowserStore({ storage: null });
+    const bus = createBrowserBus();
+    let got: { store: unknown; bus: ReturnType<typeof useBus> } | null = null;
+    render(
+      <StoreContextProvider store={store} bus={bus}>
+        <Probe onReady={(v) => (got = v)} />
+      </StoreContextProvider>,
+    );
+    expect(got!.store).toBe(store);
+    expect(got!.bus).toBe(bus);
+    bus.close();
   });
 });
