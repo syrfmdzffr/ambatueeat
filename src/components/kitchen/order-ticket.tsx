@@ -82,7 +82,7 @@ export function OrderTicket({
     <article
       aria-labelledby={titleId}
       data-tone={timer.tone}
-      className="flex flex-col overflow-hidden rounded-[14px] border border-line bg-bg"
+      className="relative flex shrink-0 flex-col overflow-hidden rounded-[14px] border border-line bg-bg"
     >
       <div aria-hidden className={cx("h-[5px]", bar[timer.tone])} />
       <div className="flex flex-col gap-2 p-3.5">

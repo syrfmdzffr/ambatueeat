@@ -214,6 +214,18 @@ describe("KitchenBoard", () => {
     for (const call of calls) expect(call[0]).toEqual({ statuses: ["New", "Cooking", "Ready"] });
   });
 
+  it("tickets never shrink in a full column; the column scrolls instead", async () => {
+    await renderKitchen();
+    // A flex column squeezes overflow-hidden children to nothing, cutting off dishes and buttons.
+    for (const a of screen.getAllByRole("article")) {
+      expect(a).toHaveClass("shrink-0");
+      // Holds the ticket's sr-only (absolute) text inside the scrolling column, not the page.
+      expect(a).toHaveClass("relative");
+    }
+    // The same for each column's sr-only count when the stacked (phone) board scrolls.
+    for (const r of screen.getAllByRole("region")) expect(r).toHaveClass("relative");
+  });
+
   it("action buttons are at least 52px and tickets are articles", async () => {
     await renderKitchen();
     for (const name of ["Start cooking", "Mark ready", "Served"]) {

@@ -20,7 +20,7 @@ export function KitchenColumn({ column, count, lang, children }: KitchenColumnPr
   return (
     <section
       aria-labelledby={titleId}
-      className="flex min-h-0 flex-col gap-3 rounded-[18px] border border-line bg-surface p-3.5"
+      className="relative flex min-h-0 flex-col gap-3 rounded-[18px] border border-line bg-surface p-3.5"
     >
       <h2 className="flex items-center justify-between text-base font-extrabold">
         <span className="flex items-center gap-2">
