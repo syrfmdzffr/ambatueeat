@@ -158,6 +158,7 @@ export const en = {
   cancelConfirm: "Yes, cancel order",
   keepOrder: "Keep order",
   newOrderAnnounce: "New order {id} for {table}",
+  dismiss: "Dismiss",
 } as const;
 
 export type DictKey = keyof typeof en;
@@ -303,6 +304,7 @@ export const bm: Record<DictKey, string> = {
   cancelConfirm: "Ya, batalkan pesanan",
   keepOrder: "Simpan pesanan",
   newOrderAnnounce: "Pesanan baharu {id} untuk {table}",
+  dismiss: "Tutup",
 };
 
 const dicts: Record<Lang, Record<DictKey, string>> = { en, bm };
