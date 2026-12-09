@@ -473,27 +473,36 @@ export class BrowserStore implements DataStore {
   }
 
   async setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
-    const { shares, sessionId } = this.write((s) => {
+    const { shares, sessionId, settled } = this.write((s) => {
       const order = this.orderOf(s, orderId);
       if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> split`);
       const existing = s.billShares.filter((b) => b.orderId === orderId);
-      if (existing.some((b) => b.paidAt !== null)) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      // A 0-sen share, paid by nobody, does not lock the split. (Real mode also locks it once a share
+      // has a ToyyibPay bill; demo mode has no bill codes.)
+      if (existing.some((b) => b.paidAt !== null && b.amountSen > 0))
+        throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
       const sessionId = order.sessionId;
       if (sessionId === null) throw new StoreError("BAD_REQUEST", `order ${orderId} has no session`);
       const participants = s.participants.filter((p) => p.sessionId === sessionId);
       const amounts = splitOrThrow(() => splitBill(order, method, participants, payerId));
+      const at = this.now().toISOString();
       const shares: BillShare[] = amounts.map((a) => ({
         id: randomId("share"),
         orderId,
         participantId: a.participantId,
         amountSen: a.amountSen,
         method,
-        paidAt: null,
+        // Nothing to pay: a 0-sen share is paid as soon as it exists.
+        paidAt: a.amountSen === 0 ? at : null,
       }));
       s.billShares = [...s.billShares.filter((b) => b.orderId !== orderId), ...shares];
-      return { shares: clone(shares), sessionId };
+      // Every share was 0 sen (a free order): it goes to the kitchen like any paid order.
+      const settled = shares.every((b) => b.paidAt !== null);
+      if (settled) this.applyTransition(s, order, "New");
+      return { shares: clone(shares), sessionId, settled: settled ? clone(order) : null };
     });
     this.publish({ type: "bill.changed", orderId, sessionId });
+    if (settled) this.publishOrder(settled);
     return shares;
   }
 

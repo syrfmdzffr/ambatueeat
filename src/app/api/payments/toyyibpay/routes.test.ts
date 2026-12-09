@@ -67,6 +67,8 @@ import * as billRoute from "./bill/route";
 import * as callbackRoute from "./callback/route";
 
 const dbs = createTestDatabases("ambatueeat-toyyib-");
+/** The database client behind h.store, for rows no store method writes. */
+let client: ReturnType<typeof dbs.freshClient>;
 
 beforeAll(() => dbs.setup(), 60_000);
 beforeEach(() => {
@@ -76,7 +78,8 @@ beforeEach(() => {
   vi.stubEnv("PAYMENT_PROVIDER", "toyyibpay");
   h.bills.clear();
   h.requests.length = 0;
-  h.store = new PrismaStore(dbs.freshClient(), { bus: { publish() {}, subscribe: () => () => {} } });
+  client = dbs.freshClient();
+  h.store = new PrismaStore(client, { bus: { publish() {}, subscribe: () => () => {} } });
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -166,6 +169,16 @@ describe("POST /api/payments/toyyibpay/bill", () => {
     const saved = (await h.store!.getBillShare(shares[0].id))!.billCode!;
     expect(first).toEqual({ url: `https://dev.toyyibpay.com/${saved}` });
     expect(createBillCalls()).toBeLessThanOrEqual(2);
+  });
+
+  it("bill route refuses a 0-sen share without calling ToyyibPay", async () => {
+    const { shares, tableToken } = await pendingOrder();
+    // setBillShares pays 0-sen shares at once; this guards against an unpaid one anyway.
+    await client.billShare.update({ where: { id: shares[0].id }, data: { amountSen: 0 } });
+    const res = await postBill({ shareId: shares[0].id, tableToken });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "BAD_REQUEST" });
+    expect(createBillCalls()).toBe(0);
   });
 
   it("a bill in progress locks the split", async () => {

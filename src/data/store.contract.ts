@@ -62,7 +62,13 @@ async function orderForTwo(store: DataStore, tableIndex = 0) {
 
 const sumOf = (shares: { amountSen: number }[]) => shares.reduce((s, x) => s + x.amountSen, 0);
 
-export function runStoreContract(name: string, make: () => Promise<DataStore>): void {
+/** Test-only data changes that no DataStore method offers. */
+export interface ContractFixtures {
+  /** Sets a menu item's price straight in the store's data (for free and 1-sen dishes). */
+  setItemPrice(store: DataStore, itemId: string, priceSen: number): Promise<void>;
+}
+
+export function runStoreContract(name: string, make: () => Promise<DataStore>, fixtures: ContractFixtures): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
       const store = await make();
@@ -451,6 +457,55 @@ export function runStoreContract(name: string, make: () => Promise<DataStore>): 
         const before = await store.listBillShares(order.id);
         await expectStoreError(store.setBillShares(order.id, "equal"), "SPLIT_LOCKED");
         expect(await store.listBillShares(order.id)).toEqual(before);
+      });
+
+      it("a 0-sen share is paid at once and does not lock the split", async () => {
+        const store = await make();
+        const [first] = await store.listItems();
+        // 1 sen (5% service rounds to 0) split equally between two: 1 + 0.
+        await fixtures.setItemPrice(store, first.id, 1);
+        const table = (await availableTables(store))[0];
+        const session = await store.openSession(table.id);
+        const aina = await store.joinSession(session.id, "Aina");
+        await store.joinSession(session.id, "Nabil");
+        await store.setCartLine(session.id, aina.id, first.id, 1);
+        const order = await store.createOrder(session.id);
+        expect(order.totalSen).toBe(1);
+
+        const shares = await store.setBillShares(order.id, "equal");
+        expect(shares.map((s) => s.amountSen)).toEqual([1, 0]);
+        expect(shares[0].paidAt).toBeNull();
+        expect(shares[1].paidAt).not.toBeNull();
+        expect(await store.listBillShares(order.id)).toEqual(shares);
+        expect((await store.getOrder(order.id))?.status).toBe("PendingPayment");
+        await expectStoreError(store.payBillShare(shares[1].id), "BAD_TRANSITION");
+
+        // Only a share someone actually paid locks the split.
+        const again = await store.setBillShares(order.id, "byItem");
+        expect(again).toEqual([expect.objectContaining({ participantId: aina.id, amountSen: 1, paidAt: null })]);
+        const last = await store.payBillShare(again[0].id);
+        expect(last.order.status).toBe("New");
+      });
+
+      it("an order totalling 0 goes to the kitchen when it is split", async () => {
+        const store = await make();
+        const [first] = await store.listItems();
+        await fixtures.setItemPrice(store, first.id, 0);
+        const table = (await availableTables(store))[0];
+        const session = await store.openSession(table.id);
+        const aina = await store.joinSession(session.id, "Aina");
+        await store.joinSession(session.id, "Nabil");
+        await store.setCartLine(session.id, aina.id, first.id, 2);
+        const order = await store.createOrder(session.id);
+        expect(order.totalSen).toBe(0);
+
+        const shares = await store.setBillShares(order.id, "equal");
+        expect(shares.map((s) => s.amountSen)).toEqual([0, 0]);
+        for (const s of shares) expect(s.paidAt).not.toBeNull();
+        const after = await store.getOrder(order.id);
+        expect(after?.status).toBe("New");
+        expect(after?.paidAt).not.toBeNull();
+        expect(await tableStatusOf(store, table.id)).toBe("Occupied");
       });
 
       it("markOrderPaid refuses an order with unpaid shares", async () => {

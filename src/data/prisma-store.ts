@@ -452,14 +452,15 @@ export class PrismaStore implements DataStore, PaymentRefStore {
   }
 
   async setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
-    const { shares, sessionId } = await this.prisma.$transaction(async (tx) => {
+    const { shares, sessionId, settled } = await this.prisma.$transaction(async (tx) => {
       const row = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
       if (!row) throw new StoreError("NOT_FOUND", `order ${orderId}`);
       if (row.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${row.status} -> split`);
-      // Locked once a share is paid, or once a share has a ToyyibPay bill (a payment in progress:
-      // replacing the share would leave that bill paying for a share that no longer exists).
+      // Locked once someone paid a share (a 0-sen share, paid by nobody, does not count), or once a
+      // share has a ToyyibPay bill (a payment in progress: replacing the share would leave that bill
+      // paying for a share that no longer exists).
       const locked = await tx.billShare.count({
-        where: { orderId, OR: [{ paidAt: { not: null } }, { billCode: { not: null } }] },
+        where: { orderId, OR: [{ paidAt: { not: null }, amountSen: { gt: 0 } }, { billCode: { not: null } }] },
       });
       if (locked > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
       const sessionId = row.sessionId;
@@ -470,10 +471,13 @@ export class PrismaStore implements DataStore, PaymentRefStore {
       });
       const amounts = splitOrThrow(() => splitBill(toOrder(row), method, participants.map(toParticipant), payerId));
 
-      // Deletes only unpaid shares with no bill, so even a share paid or billed since the check
-      // above is never lost.
-      await tx.billShare.deleteMany({ where: { orderId, paidAt: null, billCode: null } });
+      // Deletes only what the check above let through, so even a share paid or billed since then
+      // is never lost.
+      await tx.billShare.deleteMany({
+        where: { orderId, billCode: null, OR: [{ paidAt: null }, { amountSen: 0 }] },
+      });
       if ((await tx.billShare.count({ where: { orderId } })) > 0) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      const at = this.now();
       const data = amounts.map((a, position) => ({
         id: randomId("share"),
         orderId,
@@ -481,13 +485,17 @@ export class PrismaStore implements DataStore, PaymentRefStore {
         position,
         amountSen: a.amountSen,
         method,
-        paidAt: null,
+        // Nothing to pay: a 0-sen share is paid as soon as it exists.
+        paidAt: a.amountSen === 0 ? at : null,
       }));
       await tx.billShare.createMany({ data });
+      // Every share was 0 sen (a free order): it goes to the kitchen like any paid order.
+      const settled = data.every((d) => d.paidAt !== null) ? await this.applyTransition(tx, row, "New") : null;
       const rows = await tx.billShare.findMany({ where: { orderId }, orderBy: [...shareOrder] });
-      return { shares: rows.map(toBillShare), sessionId };
+      return { shares: rows.map(toBillShare), sessionId, settled };
     });
     this.publish({ type: "bill.changed", orderId, sessionId });
+    if (settled) this.publishOrder(settled);
     return shares;
   }
 

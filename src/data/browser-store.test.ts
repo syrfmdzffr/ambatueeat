@@ -28,7 +28,25 @@ class MemoryStorage implements Storage {
   }
 }
 
-runStoreContract("BrowserStore", async () => new BrowserStore({ storage: new MemoryStorage(), now: fixedNow }));
+const storageOf = new WeakMap<object, MemoryStorage>();
+runStoreContract(
+  "BrowserStore",
+  async () => {
+    const storage = new MemoryStorage();
+    const store = new BrowserStore({ storage, now: fixedNow });
+    storageOf.set(store, storage);
+    return store;
+  },
+  {
+    // Edits the persisted copy; the store picks it up on its next read, as it would from another tab.
+    async setItemPrice(store, itemId, priceSen) {
+      const storage = storageOf.get(store)!;
+      const state = JSON.parse(storage.getItem(STORAGE_KEY)!);
+      state.items.find((i: { id: string }) => i.id === itemId).priceSen = priceSen;
+      storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    },
+  },
+);
 
 async function placePaidOrder(store: BrowserStore) {
   const table = (await store.listTables()).find((t) => t.status === "Available");

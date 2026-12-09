@@ -15,7 +15,21 @@ beforeAll(() => dbs.setup(), 60_000);
 afterEach(() => dbs.disconnectAll());
 afterAll(() => dbs.cleanup());
 
-runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()));
+const clientOf = new WeakMap<object, ReturnType<typeof freshClient>>();
+runStoreContract(
+  "PrismaStore",
+  async () => {
+    const client = freshClient();
+    const store = new PrismaStore(client);
+    clientOf.set(store, client);
+    return store;
+  },
+  {
+    async setItemPrice(store, itemId, priceSen) {
+      await clientOf.get(store)!.item.update({ where: { id: itemId }, data: { priceSen } });
+    },
+  },
+);
 
 describe("PrismaStore", () => {
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {

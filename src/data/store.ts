@@ -76,8 +76,9 @@ export interface DataStore {
   listOrders(filter?: OrderFilter): Promise<Order[]>;
   /**
    * Replaces the order's bill shares with a fresh split (see splitBill) between the order's session
-   * participants, in join order. NOT_FOUND unknown order; BAD_TRANSITION order not PendingPayment;
-   * SPLIT_LOCKED once a share is paid (real mode also: once a share has a ToyyibPay bill, a payment
+   * participants, in join order. A 0-sen share is paid at once; when every share is 0 sen the order
+   * moves PendingPayment -> New exactly like markOrderPaid. NOT_FOUND unknown order; BAD_TRANSITION order not PendingPayment;
+   * SPLIT_LOCKED once a share above 0 sen is paid (real mode also: once a share has a ToyyibPay bill, a payment
    * in progress; see PaymentRefStore); BAD_REQUEST when the order has no session, the session has
    * no participants, or payerId is not in the session.
    */

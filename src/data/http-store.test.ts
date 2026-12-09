@@ -89,14 +89,26 @@ afterEach(async () => {
 });
 afterAll(() => dbs.cleanup());
 
+/** The database client behind server.store. */
+let serverClient: ReturnType<typeof dbs.freshClient> | null = null;
+
 function useFreshServerStore(): void {
-  server.store = new PrismaStore(dbs.freshClient(), { bus: { publish() {}, subscribe: () => () => {} } });
+  serverClient = dbs.freshClient();
+  server.store = new PrismaStore(serverClient, { bus: { publish() {}, subscribe: () => () => {} } });
 }
 
-runStoreContract("HttpStore", async () => {
-  useFreshServerStore();
-  return new HttpStore();
-});
+runStoreContract(
+  "HttpStore",
+  async () => {
+    useFreshServerStore();
+    return new HttpStore();
+  },
+  {
+    async setItemPrice(_store, itemId, priceSen) {
+      await serverClient!.item.update({ where: { id: itemId }, data: { priceSen } });
+    },
+  },
+);
 
 const json = (body: unknown) => ({
   method: "POST",

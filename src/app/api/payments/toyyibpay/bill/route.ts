@@ -20,6 +20,8 @@ export async function POST(request: Request): Promise<Response> {
     const share = await store.getBillShare(shareId);
     if (!share) throw new StoreError("NOT_FOUND", `share ${shareId}`);
     if (share.paidAt) throw new StoreError("BAD_TRANSITION", "share already paid");
+    // setBillShares pays 0-sen shares at once; ToyyibPay cannot bill nothing anyway.
+    if (share.amountSen <= 0) throw new StoreError("BAD_REQUEST", "nothing to pay");
     const order = await store.getOrder(share.orderId);
     if (!order) throw new StoreError("NOT_FOUND", `order ${share.orderId}`);
     if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", "order is not awaiting payment");
