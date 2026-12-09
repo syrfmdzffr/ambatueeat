@@ -13,7 +13,7 @@ import { useBus, useStore } from "@/data/store-provider";
 import type { BillShare, Category, DiningTable, Item, Order, TableSession } from "@/domain/types";
 import { t } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
-import { DEMO_TABLE_ID, ensureCoDiners, startCoDinerAutoPay } from "@/demo/co-diners";
+import { DEMO_TABLE_ID, ensureCoDiners, rememberedCoDinerIds, startCoDinerAutoPay } from "@/demo/co-diners";
 import { clientPaymentKind, isDemoMode } from "@/lib/env";
 import type { AppEvent } from "@/realtime/events";
 import { DinerContext, tableLabel, type DinerState } from "./diner-context";
@@ -213,7 +213,8 @@ export function DinerShell({ tableToken, children }: { tableToken: string; child
   const autoPay = state !== null && hasCoDiners(state.table) ? state.session.id : null;
   useEffect(() => {
     if (!autoPay) return;
-    return startCoDinerAutoPay({ store, bus, sessionId: autoPay });
+    // ensureCoDiners remembered their ids when the session was opened.
+    return startCoDinerAutoPay({ store, bus, sessionId: autoPay, coDinerIds: rememberedCoDinerIds(autoPay) });
   }, [store, bus, autoPay]);
 
   if (loaded.kind === "loading") return <DinerLoading />;

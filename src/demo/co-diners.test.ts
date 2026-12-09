@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserStore } from "@/data/browser-store";
 import { createBrowserBus, type BrowserBus } from "@/realtime/browser-bus";
-import { CO_DINERS, DEMO_TABLE_ID, ensureCoDiners, startCoDinerAutoPay, type Schedule } from "./co-diners";
+import {
+  CO_DINERS,
+  DEMO_TABLE_ID,
+  ensureCoDiners,
+  memoryCoDinerIds,
+  rememberedCoDinerIds,
+  startCoDinerAutoPay,
+  type CoDinerIdStore,
+  type Schedule,
+} from "./co-diners";
 
 const NASI_LEMAK = "item-nasi-lemak-ayam";
 const TEH_TARIK = "item-teh-tarik";
@@ -36,14 +45,15 @@ const settle = async () => {
 };
 
 /** The demo table's session with the co-diners and You (Aina, with one Pad Kra Pao), ordered. */
-async function demoOrder() {
+async function demoOrder(name = "Aina") {
   const { store, bus } = setup();
   const session = await store.openSession(DEMO_TABLE_ID);
   const coDiners = await ensureCoDiners(store, session.id);
-  const me = await store.joinSession(session.id, "Aina");
+  const me = await store.joinSession(session.id, name);
   await store.setCartLine(session.id, me.id, PAD_KRA_PAO, 1);
   const order = await store.createOrder(session.id);
-  return { store, bus, session, me, coDiners, order };
+  const coDinerIds = coDiners.map((p) => p.id);
+  return { store, bus, session, me, coDiners, coDinerIds, order };
 }
 
 describe("ensureCoDiners", () => {
@@ -68,13 +78,48 @@ describe("ensureCoDiners", () => {
       ]),
     );
   });
+
+  it("remembers the co-diners by id, so a real diner named Zahid is not taken for one", async () => {
+    const { store } = setup();
+    const session = await store.openSession(DEMO_TABLE_ID);
+    const ids: CoDinerIdStore = memoryCoDinerIds();
+    // A real diner called Zahid is already at the table.
+    const realZahid = await store.joinSession(session.id, "Zahid");
+    const coDiners = await ensureCoDiners(store, session.id, ids);
+    expect(coDiners.map((p) => p.displayName)).toEqual(["Zahid", "Nabil"]);
+    expect(coDiners[0].id).not.toBe(realZahid.id);
+    expect(rememberedCoDinerIds(session.id, ids)).toEqual(coDiners.map((p) => p.id));
+    // Idempotent by id: nobody joins twice.
+    expect(await ensureCoDiners(store, session.id, ids)).toEqual(coDiners);
+    expect((await store.getSession(session.id)).participants).toHaveLength(3);
+    expect(rememberedCoDinerIds("other-session", ids)).toEqual([]);
+  });
 });
 
 describe("startCoDinerAutoPay", () => {
-  it("co-diners pay after You pays, through the injected scheduler", async () => {
-    const { store, bus, session, me, order } = await demoOrder();
+  it("never pays the share of a real diner named Zahid", async () => {
+    const { store, bus, session, me, coDinerIds, order } = await demoOrder("Zahid");
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, schedule });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule });
+    await store.setBillShares(order.id, "onePays", me.id);
+    await settle();
+    expect(calls).toHaveLength(0);
+
+    // By item: only the simulated co-diners pay, after the real Zahid does.
+    const shares = await store.setBillShares(order.id, "byItem");
+    await settle();
+    expect(calls).toHaveLength(0);
+    await store.payBillShare(shares.find((s) => s.participantId === me.id)!.id);
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    for (const c of calls) c.fn();
+    await vi.waitFor(async () => expect((await store.getOrder(order.id))!.status).toBe("New"));
+    stop();
+  });
+
+  it("co-diners pay after You pays, through the injected scheduler", async () => {
+    const { store, bus, session, me, order, coDinerIds } = await demoOrder();
+    const { calls, schedule } = fakeSchedule();
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule });
 
     const shares = await store.setBillShares(order.id, "byItem");
     expect(shares).toHaveLength(3);
@@ -93,9 +138,9 @@ describe("startCoDinerAutoPay", () => {
   });
 
   it("onePays by Zahid is paid after the delay with no action from You", async () => {
-    const { store, bus, session, coDiners, order } = await demoOrder();
+    const { store, bus, session, coDiners, order, coDinerIds } = await demoOrder();
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, schedule });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule });
     await store.setBillShares(order.id, "onePays", coDiners[0].id);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].ms).toBe(2500);
@@ -105,19 +150,19 @@ describe("startCoDinerAutoPay", () => {
   });
 
   it("picks up an order that was already split when it starts", async () => {
-    const { store, bus, session, coDiners, order } = await demoOrder();
+    const { store, bus, session, coDiners, order, coDinerIds } = await demoOrder();
     await store.setBillShares(order.id, "onePays", coDiners[1].id);
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, schedule, delayMs: 100 });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule, delayMs: 100 });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].ms).toBe(100);
     stop();
   });
 
   it("stop cancels pending payments", async () => {
-    const { store, bus, session, me, order } = await demoOrder();
+    const { store, bus, session, me, order, coDinerIds } = await demoOrder();
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, schedule });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule });
     const shares = await store.setBillShares(order.id, "byItem");
     await store.payBillShare(shares.find((s) => s.participantId === me.id)!.id);
     await vi.waitFor(() => expect(calls).toHaveLength(2));
@@ -132,10 +177,10 @@ describe("startCoDinerAutoPay", () => {
   });
 
   it("ignores other sessions' bill events", async () => {
-    const { store, bus, coDiners, order, session } = await demoOrder();
+    const { store, bus, coDiners, order, session, coDinerIds } = await demoOrder();
     const other = await store.openSession("table-5");
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: other.id, schedule });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: other.id, coDinerIds, schedule });
     await store.setBillShares(order.id, "onePays", coDiners[0].id);
     await settle();
     expect(calls).toHaveLength(0);
@@ -144,9 +189,9 @@ describe("startCoDinerAutoPay", () => {
   });
 
   it("a re-split before payment does not pay stale shares", async () => {
-    const { store, bus, session, coDiners, order } = await demoOrder();
+    const { store, bus, session, coDiners, order, coDinerIds } = await demoOrder();
     const { calls, schedule } = fakeSchedule();
-    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, schedule });
+    const stop = startCoDinerAutoPay({ store, bus, sessionId: session.id, coDinerIds, schedule });
     await store.setBillShares(order.id, "onePays", coDiners[0].id);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
 

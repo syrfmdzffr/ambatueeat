@@ -18,18 +18,69 @@ const CO_DINER_LINES: Record<CoDinerName, [itemId: string, qty: number][]> = {
   Nabil: [["item-nasi-lemak-ayam", 1]],
 };
 
-const isCoDinerName = (name: string): boolean => (CO_DINERS as readonly string[]).includes(name);
+/** Where the co-diners' participant ids are remembered, per session. */
+export interface CoDinerIdStore {
+  get(sessionId: string): string[] | null;
+  set(sessionId: string, ids: string[]): void;
+}
+
+export const CO_DINER_IDS_KEY = (sessionId: string) => `ambatueeat:co-diners:${sessionId}`;
+
+/** Ids kept in memory only (tests, or when localStorage is unavailable). */
+export function memoryCoDinerIds(): CoDinerIdStore {
+  const ids = new Map<string, string[]>();
+  return { get: (sessionId) => ids.get(sessionId) ?? null, set: (sessionId, v) => void ids.set(sessionId, [...v]) };
+}
+
+/** localStorage (shared by the demo's tabs, like the demo data), falling back to memory. */
+function localCoDinerIds(): CoDinerIdStore {
+  const fallback = memoryCoDinerIds();
+  return {
+    get(sessionId) {
+      try {
+        const raw = localStorage.getItem(CO_DINER_IDS_KEY(sessionId));
+        const v: unknown = raw === null ? null : JSON.parse(raw);
+        if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v;
+      } catch {
+        // Unavailable or corrupt: use the in-memory copy.
+      }
+      return fallback.get(sessionId);
+    },
+    set(sessionId, ids) {
+      fallback.set(sessionId, ids);
+      try {
+        localStorage.setItem(CO_DINER_IDS_KEY(sessionId), JSON.stringify(ids));
+      } catch {
+        // Kept in memory for this visit.
+      }
+    },
+  };
+}
+
+const defaultIds = localCoDinerIds();
+
+/** The session's simulated co-diners' participant ids, in CO_DINERS order; [] when none. */
+export function rememberedCoDinerIds(sessionId: string, ids: CoDinerIdStore = defaultIds): string[] {
+  return ids.get(sessionId) ?? [];
+}
 
 /**
  * Joins any co-diner missing from the session and gives each newly joined one their lines
- * (Zahid: Nasi Lemak Ayam 1 + Teh Tarik 1; Nabil: Nasi Lemak Ayam 1). Idempotent.
- * Returns the co-diners in CO_DINERS order. A sold-out dish is left out of their lines.
+ * (Zahid: Nasi Lemak Ayam 1 + Teh Tarik 1; Nabil: Nasi Lemak Ayam 1). Idempotent: the co-diners
+ * are known by the participant ids remembered in `ids`, never by name, so a real diner called
+ * Zahid is never mistaken for one. Returns the co-diners in CO_DINERS order. A sold-out dish is
+ * left out of their lines.
  */
-export async function ensureCoDiners(store: DataStore, sessionId: string): Promise<Participant[]> {
+export async function ensureCoDiners(
+  store: DataStore,
+  sessionId: string,
+  ids: CoDinerIdStore = defaultIds,
+): Promise<Participant[]> {
   const { participants } = await store.getSession(sessionId);
+  const remembered = ids.get(sessionId) ?? [];
   const result: Participant[] = [];
-  for (const name of CO_DINERS) {
-    const existing = participants.find((p) => p.displayName === name);
+  for (const [i, name] of CO_DINERS.entries()) {
+    const existing = participants.find((p) => p.id === remembered[i]);
     if (existing) {
       result.push(existing);
       continue;
@@ -44,6 +95,7 @@ export async function ensureCoDiners(store: DataStore, sessionId: string): Promi
     }
     result.push(joined);
   }
+  ids.set(sessionId, result.map((p) => p.id));
   return result;
 }
 
@@ -59,6 +111,8 @@ export interface CoDinerAutoPayOptions {
   store: DataStore;
   bus: EventBus;
   sessionId: string;
+  /** The simulated co-diners' participant ids (from ensureCoDiners); nobody else is ever auto-paid. */
+  coDinerIds: readonly string[];
   /** Default 2500. */
   delayMs?: number;
   /** Default: setTimeout. */
@@ -74,10 +128,12 @@ export function startCoDinerAutoPay({
   store,
   bus,
   sessionId,
+  coDinerIds: ids,
   delayMs = 2500,
   schedule = timeoutSchedule,
 }: CoDinerAutoPayOptions): () => void {
   let stopped = false;
+  const coDinerIds = new Set(ids);
   /** Scheduled payments by share id, with the order they belong to. */
   const pending = new Map<string, { orderId: string; cancel: () => void }>();
 
@@ -92,10 +148,9 @@ export function startCoDinerAutoPay({
   }
 
   async function check(orderId: string) {
-    const [shares, view] = await Promise.all([store.listBillShares(orderId), store.getSession(sessionId)]);
+    const shares = await store.listBillShares(orderId);
     if (stopped) return;
     cancelStale(orderId, shares);
-    const coDinerIds = new Set(view.participants.filter((p) => isCoDinerName(p.displayName)).map((p) => p.id));
     const others = shares.filter((s) => !coDinerIds.has(s.participantId));
     // Co-diners wait for the real diner: the split stays changeable until someone commits.
     if (others.length > 0 && !others.some((s) => s.paidAt !== null)) return;
