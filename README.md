@@ -163,7 +163,7 @@ All are optional for demo mode. See `.env.example` for the full comments.
 1. Import the repo in Vercel.
 2. Framework: Next.js (auto-detected). No `vercel.json` is needed; the build command is `npm run build`.
 3. Under Environment Variables, add `NEXT_PUBLIC_DEMO_MODE` with the value `true`, and leave `DATABASE_URL` unset. This keeps the public site in demo mode even if a database is added later.
-4. Node version: `engines` in `package.json` allows Node 22 or newer, so Vercel's default (Node 26) works. You can also pick 22 or 24 in the project settings.
+4. Node version: `engines` in `package.json` allows Node 22 or newer, so any Node version Vercel offers from 22 up works. Pick it in the project settings if the default is older.
 
 The demo needs no database. Every visitor gets a private sandbox in their own browser. `/` redirects to `/demo`, so either address works as the portfolio link.
 
