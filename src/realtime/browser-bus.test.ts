@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserStore } from "@/data/browser-store";
 import { createBrowserBus } from "./browser-bus";
-import type { AppEvent, EventBus } from "./events";
+import { isAppEvent, type AppEvent, type EventBus } from "./events";
 
 const fixedNow = () => new Date("2026-12-09T06:00:00.000Z");
 
@@ -105,6 +105,15 @@ describe("createBrowserBus", () => {
     b.publish({ type: "demo.reset" });
     await flush();
     expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("isAppEvent", () => {
+  it("isAppEvent accepts bill.changed and rejects one without sessionId", () => {
+    expect(isAppEvent({ type: "bill.changed", orderId: "A-041", sessionId: "s1" })).toBe(true);
+    expect(isAppEvent({ type: "bill.changed", orderId: "A-041" })).toBe(false);
+    expect(isAppEvent({ type: "bill.changed", sessionId: "s1" })).toBe(false);
+    expect(isAppEvent({ type: "bill.changed", orderId: 41, sessionId: "s1" })).toBe(false);
   });
 });
 

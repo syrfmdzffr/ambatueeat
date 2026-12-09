@@ -15,7 +15,7 @@ beforeAll(() => dbs.setup(), 60_000);
 afterEach(() => dbs.disconnectAll());
 afterAll(() => dbs.cleanup());
 
-runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()));
+runStoreContract("PrismaStore", async () => new PrismaStore(freshClient()), { skipBillShares: true });
 
 describe("PrismaStore", () => {
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {

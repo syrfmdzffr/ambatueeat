@@ -1,6 +1,8 @@
 // The one data interface the UI talks to. Demo mode uses BrowserStore,
 // real mode uses HttpStore (backed by PrismaStore on the server).
+import { SplitError } from "@/domain/split";
 import type {
+  BillShare,
   CartLine,
   Category,
   DiningTable,
@@ -9,6 +11,7 @@ import type {
   OrderStatus,
   Participant,
   Promotion,
+  SplitMethod,
   TableSession,
 } from "@/domain/types";
 
@@ -22,6 +25,8 @@ export interface OrderFilter {
   statuses?: OrderStatus[];
   /** ISO timestamp; only orders created at or after it. */
   since?: string;
+  /** Only orders placed from this table session. */
+  sessionId?: string;
 }
 
 export interface DataStore {
@@ -55,16 +60,35 @@ export interface DataStore {
    * SESSION_CLOSED once the session closed; ITEM_UNAVAILABLE if any cart item is sold out.
    */
   createOrder(sessionId: string, promoCode?: string): Promise<Order>;
-  /** PendingPayment -> New: sets paidAt and marks the table Occupied. */
+  /**
+   * PendingPayment -> New: sets paidAt and marks the table Occupied. For orders paid in one go:
+   * SHARES_UNPAID when the order has any unpaid bill share (pay those with payBillShare).
+   */
   markOrderPaid(orderId: string): Promise<Order>;
   /**
    * Served or Cancelled sets the table Available and closes the order's session, but only when
    * no other order on that table is still active (PendingPayment, New, Cooking or Ready).
+   * -> New follows markOrderPaid's rule (SHARES_UNPAID).
    */
   updateOrderStatus(orderId: string, to: OrderStatus): Promise<Order>;
   getOrder(orderId: string): Promise<Order | null>;
   /** Newest first. */
   listOrders(filter?: OrderFilter): Promise<Order[]>;
+  /**
+   * Replaces the order's bill shares with a fresh split (see splitBill) between the order's session
+   * participants, in join order. NOT_FOUND unknown order; BAD_TRANSITION order not PendingPayment;
+   * SPLIT_LOCKED once a share is paid; BAD_REQUEST when the order has no session, the session has
+   * no participants, or payerId is not in the session.
+   */
+  setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]>;
+  /** The order's shares in split order; [] when none. NOT_FOUND unknown order. */
+  listBillShares(orderId: string): Promise<BillShare[]>;
+  /**
+   * Marks one share paid. Paying the last unpaid share moves the order PendingPayment -> New exactly
+   * like markOrderPaid. NOT_FOUND unknown share; BAD_TRANSITION when the share is already paid or
+   * the order is no longer PendingPayment.
+   */
+  payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }>;
 }
 
 /**
@@ -79,6 +103,8 @@ export const STORE_ERROR_CODES = [
   "BAD_REQUEST",
   "SESSION_CLOSED",
   "ITEM_UNAVAILABLE",
+  "SPLIT_LOCKED",
+  "SHARES_UNPAID",
 ] as const;
 
 export type StoreErrorCode = (typeof STORE_ERROR_CODES)[number];
@@ -99,4 +125,14 @@ export class StoreError extends Error {
 
 export function isStoreError(e: unknown, code?: StoreErrorCode): e is StoreError {
   return e instanceof StoreError && (code === undefined || e.code === code);
+}
+
+/** Runs splitBill, turning a SplitError (no participants, payer not at the table) into BAD_REQUEST. */
+export function splitOrThrow<T>(split: () => T): T {
+  try {
+    return split();
+  } catch (e) {
+    if (e instanceof SplitError) throw new StoreError("BAD_REQUEST", e.message);
+    throw e;
+  }
 }

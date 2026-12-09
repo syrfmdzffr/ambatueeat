@@ -4,6 +4,7 @@
 // 25 items, 12 tables, RAYA10 usable, MERDEKA20 expired.
 import { describe, expect, it } from "vitest";
 import { calcTotals } from "@/domain/pricing";
+import { splitBill } from "@/domain/split";
 import type { DiningTable } from "@/domain/types";
 import type { DataStore, StoreErrorCode } from "./store";
 
@@ -46,7 +47,31 @@ async function anotherPaidOrder(store: DataStore, sessionId: string, participant
   return store.markOrderPaid((await store.createOrder(sessionId)).id);
 }
 
-export function runStoreContract(name: string, make: () => Promise<DataStore>): void {
+/** Aina and Nabil each add a line on an Available table, then place one PendingPayment order. */
+async function orderForTwo(store: DataStore, tableIndex = 0) {
+  const table = (await availableTables(store))[tableIndex];
+  const session = await store.openSession(table.id);
+  const aina = await store.joinSession(session.id, "Aina");
+  const nabil = await store.joinSession(session.id, "Nabil");
+  const [first, second] = await store.listItems();
+  await store.setCartLine(session.id, aina.id, first.id, 1);
+  await store.setCartLine(session.id, nabil.id, second.id, 2);
+  const order = await store.createOrder(session.id);
+  return { table, session, aina, nabil, order };
+}
+
+const sumOf = (shares: { amountSen: number }[]) => shares.reduce((s, x) => s + x.amountSen, 0);
+
+export interface StoreContractOptions {
+  /** Temporary: skips the bill-share and sessionId cases for a store that does not have them yet. */
+  skipBillShares?: boolean;
+}
+
+export function runStoreContract(
+  name: string,
+  make: () => Promise<DataStore>,
+  opts: StoreContractOptions = {},
+): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
       const store = await make();
@@ -347,6 +372,146 @@ export function runStoreContract(name: string, make: () => Promise<DataStore>): 
       const since = await store.listOrders({ since: first.createdAt });
       for (const o of since) expect(Date.parse(o.createdAt)).toBeGreaterThanOrEqual(Date.parse(first.createdAt));
       expect(since.map((o) => o.id)).toEqual(expect.arrayContaining([first.id, second.id, pending.id]));
+    });
+    describe.skipIf(opts.skipBillShares === true)("bill shares", () => {
+      it("setBillShares byItem: shares sum to totalSen and follow the cart owners", async () => {
+        const store = await make();
+        const { session, aina, nabil, order } = await orderForTwo(store);
+        const shares = await store.setBillShares(order.id, "byItem");
+        expect(shares).toHaveLength(2);
+        expect(shares.map((s) => s.participantId).sort()).toEqual([aina.id, nabil.id].sort());
+        for (const s of shares) {
+          expect(s).toMatchObject({ orderId: order.id, method: "byItem", paidAt: null });
+          expect(typeof s.id).toBe("string");
+        }
+        expect(sumOf(shares)).toBe(order.totalSen);
+        const { participants } = await store.getSession(session.id);
+        expect(shares.map(({ participantId, amountSen }) => ({ participantId, amountSen }))).toEqual(
+          splitBill(order, "byItem", participants),
+        );
+        expect(await store.listBillShares(order.id)).toEqual(shares);
+      });
+
+      it("equal and onePays", async () => {
+        const store = await make();
+        const { nabil, order } = await orderForTwo(store);
+        const equal = await store.setBillShares(order.id, "equal");
+        expect(equal).toHaveLength(2);
+        expect(sumOf(equal)).toBe(order.totalSen);
+        for (const s of equal) expect(s.method).toBe("equal");
+
+        const one = await store.setBillShares(order.id, "onePays", nabil.id);
+        expect(one).toHaveLength(1);
+        expect(one[0]).toMatchObject({ participantId: nabil.id, amountSen: order.totalSen, method: "onePays", paidAt: null });
+
+        const other = await store.openSession((await availableTables(store))[1].id);
+        const stranger = await store.joinSession(other.id, "Siti");
+        await expectStoreError(store.setBillShares(order.id, "onePays", stranger.id), "BAD_REQUEST");
+        await expectStoreError(store.setBillShares(order.id, "onePays"), "BAD_REQUEST");
+        // A refused split leaves the old shares; a new one replaces them with no leftovers.
+        expect(await store.listBillShares(order.id)).toEqual(one);
+        const again = await store.setBillShares(order.id, "equal");
+        expect(await store.listBillShares(order.id)).toEqual(again);
+        expect(again.map((s) => s.id)).not.toContain(one[0].id);
+      });
+
+      it("order reaches the kitchen only when every share is paid", async () => {
+        const store = await make();
+        const { table, aina, nabil, order } = await orderForTwo(store);
+        const before = await tableStatusOf(store, table.id);
+        const shares = await store.setBillShares(order.id, "byItem");
+        const ainaShare = shares.find((s) => s.participantId === aina.id)!;
+        const nabilShare = shares.find((s) => s.participantId === nabil.id)!;
+
+        const first = await store.payBillShare(ainaShare.id);
+        expect(first.share).toMatchObject({ id: ainaShare.id, amountSen: ainaShare.amountSen });
+        expect(first.share.paidAt).not.toBeNull();
+        expect(first.order.status).toBe("PendingPayment");
+        expect(first.order.paidAt).toBeNull();
+        expect(await tableStatusOf(store, table.id)).toBe(before);
+        expect((await store.getOrder(order.id))?.status).toBe("PendingPayment");
+
+        const last = await store.payBillShare(nabilShare.id);
+        expect(last.share.paidAt).not.toBeNull();
+        expect(last.order.status).toBe("New");
+        expect(last.order.paidAt).not.toBeNull();
+        expect(await tableStatusOf(store, table.id)).toBe("Occupied");
+        expect(await store.getOrder(order.id)).toEqual(last.order);
+        expect((await store.listBillShares(order.id)).every((s) => s.paidAt !== null)).toBe(true);
+      });
+
+      it("paying a share twice throws BAD_TRANSITION and changes nothing", async () => {
+        const store = await make();
+        const { order } = await orderForTwo(store);
+        const [share] = await store.setBillShares(order.id, "byItem");
+        await store.payBillShare(share.id);
+        const before = await store.listBillShares(order.id);
+        const orderBefore = await store.getOrder(order.id);
+        await expectStoreError(store.payBillShare(share.id), "BAD_TRANSITION");
+        expect(await store.listBillShares(order.id)).toEqual(before);
+        expect(await store.getOrder(order.id)).toEqual(orderBefore);
+      });
+
+      it("split is locked once a share is paid", async () => {
+        const store = await make();
+        const { order } = await orderForTwo(store);
+        const [share] = await store.setBillShares(order.id, "byItem");
+        await store.payBillShare(share.id);
+        const before = await store.listBillShares(order.id);
+        await expectStoreError(store.setBillShares(order.id, "equal"), "SPLIT_LOCKED");
+        expect(await store.listBillShares(order.id)).toEqual(before);
+      });
+
+      it("markOrderPaid refuses an order with unpaid shares", async () => {
+        const store = await make();
+        const { order } = await orderForTwo(store);
+        await store.setBillShares(order.id, "equal");
+        await expectStoreError(store.markOrderPaid(order.id), "SHARES_UNPAID");
+        // The staff status route cannot skip the shares either.
+        await expectStoreError(store.updateOrderStatus(order.id, "New"), "SHARES_UNPAID");
+        expect((await store.getOrder(order.id))?.status).toBe("PendingPayment");
+        // Cancelling stays possible.
+        expect((await store.updateOrderStatus(order.id, "Cancelled")).status).toBe("Cancelled");
+      });
+
+      it("setBillShares on a paid order throws BAD_TRANSITION", async () => {
+        const store = await make();
+        const { order } = await orderForTwo(store);
+        await store.markOrderPaid(order.id);
+        await expectStoreError(store.setBillShares(order.id, "equal"), "BAD_TRANSITION");
+        expect(await store.listBillShares(order.id)).toEqual([]);
+
+        await expectStoreError(store.setBillShares("A-99999", "equal"), "NOT_FOUND");
+        await expectStoreError(store.listBillShares("A-99999"), "NOT_FOUND");
+        await expectStoreError(store.payBillShare("no-such-share"), "NOT_FOUND");
+      });
+
+      it("listOrders filters by sessionId", async () => {
+        const store = await make();
+        const a = await sessionWithCart(store, 0);
+        const firstA = await store.createOrder(a.session.id);
+        const secondA = await anotherPaidOrder(store, a.session.id, a.participant.id, a.item.id);
+        const b = await sessionWithCart(store, 1);
+        const onlyB = await store.createOrder(b.session.id);
+
+        const listA = await store.listOrders({ sessionId: a.session.id });
+        expect(listA.map((o) => o.id)).toEqual([secondA.id, firstA.id]);
+        for (const o of listA) expect(o.sessionId).toBe(a.session.id);
+        const listB = await store.listOrders({ sessionId: b.session.id });
+        expect(listB.map((o) => o.id)).toEqual([onlyB.id]);
+        expect(await store.listOrders({ sessionId: b.session.id, statuses: ["New"] })).toEqual([]);
+        expect(await store.listOrders({ sessionId: "no-such-session" })).toEqual([]);
+      });
+    });
+
+    it("one line per participant and item: re-adding updates qty and remarks", async () => {
+      const store = await make();
+      const { session, participant, item } = await sessionWithCart(store);
+      await store.setCartLine(session.id, participant.id, item.id, 1, "no egg");
+      await store.setCartLine(session.id, participant.id, item.id, 2, "extra spicy");
+      const { lines } = await store.getSession(session.id);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ qty: 2, remarks: "extra spicy" });
     });
   });
 }

@@ -89,10 +89,14 @@ function useFreshServerStore(): void {
   server.store = new PrismaStore(dbs.freshClient(), { bus: { publish() {}, subscribe: () => () => {} } });
 }
 
-runStoreContract("HttpStore", async () => {
-  useFreshServerStore();
-  return new HttpStore();
-});
+runStoreContract(
+  "HttpStore",
+  async () => {
+    useFreshServerStore();
+    return new HttpStore();
+  },
+  { skipBillShares: true },
+);
 
 const json = (body: unknown) => ({
   method: "POST",

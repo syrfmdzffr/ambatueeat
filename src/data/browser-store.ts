@@ -4,7 +4,9 @@ import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limit
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
+import { splitBill } from "@/domain/split";
 import type {
+  BillShare,
   CartLine,
   Category,
   DiningTable,
@@ -13,16 +15,17 @@ import type {
   OrderStatus,
   Participant,
   Promotion,
+  SplitMethod,
   TableSession,
 } from "@/domain/types";
 import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
 import { buildSeed, mytDayStart, type SeedData } from "./seed";
-import { StoreError, type DataStore, type OrderFilter, type SessionView } from "./store";
+import { StoreError, splitOrThrow, type DataStore, type OrderFilter, type SessionView } from "./store";
 
 // The key stays fixed across versions so old data is overwritten, not orphaned; the `version`
 // field inside decides whether stored data is usable.
 export const STORAGE_KEY = "ambatueeat:demo:v1";
-const VERSION = 2;
+const VERSION = 3;
 
 interface DemoState extends SeedData {
   version: typeof VERSION;
@@ -31,6 +34,8 @@ interface DemoState extends SeedData {
   sessions: TableSession[];
   participants: Participant[];
   cartLines: CartLine[];
+  /** Kept in split order per order. */
+  billShares: BillShare[];
 }
 
 export interface BrowserStoreOptions {
@@ -51,6 +56,7 @@ const ARRAY_FIELDS = [
   "sessions",
   "participants",
   "cartLines",
+  "billShares",
 ] as const;
 
 function isDemoState(v: unknown): v is DemoState {
@@ -134,6 +140,7 @@ export class BrowserStore implements DataStore {
       sessions: [],
       participants: [],
       cartLines: [],
+      billShares: [],
     };
   }
 
@@ -386,6 +393,7 @@ export class BrowserStore implements DataStore {
     const order = this.write((s) => {
       const order = this.orderOf(s, orderId);
       if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
+      this.requireSharesPaid(s, order);
       this.applyTransition(s, order, "New");
       return clone(order);
     });
@@ -401,9 +409,16 @@ export class BrowserStore implements DataStore {
     return this.publishOrder(order);
   }
 
+  /** Pay before cooking: an order with shares reaches New only once every share is paid. */
+  private requireSharesPaid(s: DemoState, order: Order): void {
+    if (s.billShares.some((b) => b.orderId === order.id && b.paidAt === null))
+      throw new StoreError("SHARES_UNPAID", `order ${order.id}`);
+  }
+
   /** Validates and applies a status change, with its timestamp and table/session side effects. */
   private applyTransition(s: DemoState, order: Order, to: OrderStatus): void {
     if (!canTransition(order.status, to)) throw new StoreError("BAD_TRANSITION", `${order.status} -> ${to}`);
+    if (to === "New") this.requireSharesPaid(s, order);
     const at = this.now().toISOString();
     order.status = to;
     switch (to) {
@@ -445,14 +460,66 @@ export class BrowserStore implements DataStore {
   }
 
   async listOrders(filter: OrderFilter = {}): Promise<Order[]> {
-    const { statuses, since } = filter;
+    const { statuses, since, sessionId } = filter;
     const sinceMs = since === undefined ? null : Date.parse(since);
     const result = this.load().orders.filter(
       (o) =>
         (!statuses || statuses.includes(o.status)) &&
+        (sessionId === undefined || o.sessionId === sessionId) &&
         (sinceMs === null || Date.parse(o.createdAt) >= sinceMs),
     );
     result.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || seqOf(b.id) - seqOf(a.id));
     return clone(result);
   }
+
+  async setBillShares(orderId: string, method: SplitMethod, payerId?: string): Promise<BillShare[]> {
+    const { shares, sessionId } = this.write((s) => {
+      const order = this.orderOf(s, orderId);
+      if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> split`);
+      const existing = s.billShares.filter((b) => b.orderId === orderId);
+      if (existing.some((b) => b.paidAt !== null)) throw new StoreError("SPLIT_LOCKED", `order ${orderId}`);
+      const sessionId = order.sessionId;
+      if (sessionId === null) throw new StoreError("BAD_REQUEST", `order ${orderId} has no session`);
+      const participants = s.participants.filter((p) => p.sessionId === sessionId);
+      const amounts = splitOrThrow(() => splitBill(order, method, participants, payerId));
+      const shares: BillShare[] = amounts.map((a) => ({
+        id: randomId("share"),
+        orderId,
+        participantId: a.participantId,
+        amountSen: a.amountSen,
+        method,
+        paidAt: null,
+      }));
+      s.billShares = [...s.billShares.filter((b) => b.orderId !== orderId), ...shares];
+      return { shares: clone(shares), sessionId };
+    });
+    this.publish({ type: "bill.changed", orderId, sessionId });
+    return shares;
+  }
+
+  async listBillShares(orderId: string): Promise<BillShare[]> {
+    const s = this.load();
+    this.orderOf(s, orderId);
+    return clone(s.billShares.filter((b) => b.orderId === orderId));
+  }
+
+  async payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }> {
+    const result = this.write((s) => {
+      const share = s.billShares.find((b) => b.id === shareId);
+      if (!share) throw new StoreError("NOT_FOUND", `share ${shareId}`);
+      const order = this.orderOf(s, share.orderId);
+      if (share.paidAt !== null) throw new StoreError("BAD_TRANSITION", `share ${shareId} already paid`);
+      if (order.status !== "PendingPayment") throw new StoreError("BAD_TRANSITION", `${order.status} -> paid`);
+      share.paidAt = this.now().toISOString();
+      const settled = !s.billShares.some((b) => b.orderId === order.id && b.paidAt === null);
+      if (settled) this.applyTransition(s, order, "New");
+      return { share: clone(share), order: clone(order), settled };
+    });
+    const { share, order, settled } = result;
+    // sessionId is never null here: setBillShares refuses orders without a session.
+    this.publish({ type: "bill.changed", orderId: order.id, sessionId: order.sessionId ?? "" });
+    if (settled) this.publishOrder(order);
+    return { share, order };
+  }
 }
+

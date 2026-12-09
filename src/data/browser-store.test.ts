@@ -50,7 +50,7 @@ describe("BrowserStore", () => {
     expect(await b.getOrder(order.id)).toEqual(order);
     expect(await b.listOrders()).toEqual(await a.listOrders());
     const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
-    expect(raw.version).toBe(2);
+    expect(raw.version).toBe(3);
     expect(raw.seededAt).toBe(fixedNow().toISOString());
   });
 
@@ -72,7 +72,7 @@ describe("BrowserStore", () => {
       const seed = buildSeed(fixedNow());
       expect(await store.listItems()).toEqual(seed.items);
       expect(await store.listOrders()).toHaveLength(seed.orders.length);
-      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(2);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(3);
     },
   );
 
@@ -121,6 +121,40 @@ describe("BrowserStore", () => {
     const second = await placePaidOrder(store);
     const ids = (await store.listOrders({ statuses: ["New"] })).map((o) => o.id);
     expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
+  });
+
+  it("publishes bill.changed and order.changed when the last share is paid", async () => {
+    const events: AppEvent[] = [];
+    const bus: EventBus = { publish: (e) => void events.push(e), subscribe: () => () => {} };
+    const store = new BrowserStore({ storage: null, now: fixedNow, bus });
+    const table = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(table.id);
+    const aina = await store.joinSession(session.id, "Aina");
+    const nabil = await store.joinSession(session.id, "Nabil");
+    const [first, second] = await store.listItems();
+    await store.setCartLine(session.id, aina.id, first.id, 1);
+    await store.setCartLine(session.id, nabil.id, second.id, 1);
+    const order = await store.createOrder(session.id);
+    events.length = 0;
+
+    const shares = await store.setBillShares(order.id, "equal");
+    expect(events).toEqual([{ type: "bill.changed", orderId: order.id, sessionId: session.id }]);
+    events.length = 0;
+
+    await store.payBillShare(shares[0].id);
+    expect(events).toEqual([{ type: "bill.changed", orderId: order.id, sessionId: session.id }]);
+    events.length = 0;
+
+    const { order: paid } = await store.payBillShare(shares[1].id);
+    expect(paid.status).toBe("New");
+    expect(events).toEqual([
+      { type: "bill.changed", orderId: order.id, sessionId: session.id },
+      { type: "order.changed", order: paid },
+    ]);
+    events.length = 0;
+
+    await expect(store.payBillShare(shares[1].id)).rejects.toMatchObject({ code: "BAD_TRANSITION" });
+    expect(events).toEqual([]);
   });
 
   describe("stale seed", () => {
@@ -207,7 +241,25 @@ describe("BrowserStore", () => {
       storage.setItem(STORAGE_KEY, JSON.stringify(v1));
       const store = new BrowserStore({ storage, now: clock });
       expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
-      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ version: 2, seededAt: clock().toISOString() });
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ version: 3, seededAt: clock().toISOString() });
+    });
+
+    it("replaces version 2 data", async () => {
+      const { storage, clock } = setup("2026-12-09T06:00:00.000Z");
+      const v2 = {
+        version: 2,
+        seededAt: clock().toISOString(),
+        ...buildSeed(clock()),
+        sessions: [],
+        participants: [],
+        cartLines: [],
+      };
+      v2.orders = [];
+      storage.setItem(STORAGE_KEY, JSON.stringify(v2));
+      const store = new BrowserStore({ storage, now: clock });
+      expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
+      const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
+      expect(raw).toMatchObject({ version: 3, billShares: [] });
     });
   });
 });

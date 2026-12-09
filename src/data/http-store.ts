@@ -1,6 +1,7 @@
 // Real-mode DataStore in the browser: calls the /api route handlers (backed by PrismaStore).
 // An error body of `{ error: code }` is rebuilt as StoreError(code); anything else is a plain Error.
 import type {
+  BillShare,
   Category,
   DiningTable,
   Item,
@@ -127,5 +128,18 @@ export class HttpStore implements DataStore {
     if (filter.since !== undefined) q.set("since", filter.since);
     const qs = q.toString();
     return this.request("GET", qs ? `/api/orders?${qs}` : "/api/orders");
+  }
+
+  // Bill shares land in HttpStore in the next task.
+  async setBillShares(): Promise<BillShare[]> {
+    throw new Error("setBillShares is not implemented yet");
+  }
+
+  async listBillShares(): Promise<BillShare[]> {
+    throw new Error("listBillShares is not implemented yet");
+  }
+
+  async payBillShare(): Promise<{ share: BillShare; order: Order }> {
+    throw new Error("payBillShare is not implemented yet");
   }
 }

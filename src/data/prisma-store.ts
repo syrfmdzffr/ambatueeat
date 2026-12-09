@@ -5,6 +5,7 @@ import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/or
 import { calcTotals } from "@/domain/pricing";
 import { isPromoUsable, normalizePromoCode } from "@/domain/promo";
 import type {
+  BillShare,
   CartLine,
   Category,
   DiningTable,
@@ -503,5 +504,18 @@ export class PrismaStore implements DataStore {
     }
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
     return toOrder(row);
+  }
+
+  // Bill shares land in PrismaStore in the next task.
+  async setBillShares(): Promise<BillShare[]> {
+    throw new Error("setBillShares is not implemented yet");
+  }
+
+  async listBillShares(): Promise<BillShare[]> {
+    throw new Error("listBillShares is not implemented yet");
+  }
+
+  async payBillShare(): Promise<{ share: BillShare; order: Order }> {
+    throw new Error("payBillShare is not implemented yet");
   }
 }

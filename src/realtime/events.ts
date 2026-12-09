@@ -6,6 +6,8 @@ import type { Order } from "@/domain/types";
 export type AppEvent =
   | { type: "order.changed"; order: Order }
   | { type: "cart.changed"; sessionId: string }
+  /** An order's bill shares were split again or one was paid. */
+  | { type: "bill.changed"; orderId: string; sessionId: string }
   | { type: "demo.reset" };
 
 export type AppEventListener = (e: AppEvent) => void;
@@ -25,6 +27,8 @@ export function isAppEvent(v: unknown): v is AppEvent {
       return typeof e.order === "object" && e.order !== null;
     case "cart.changed":
       return typeof e.sessionId === "string";
+    case "bill.changed":
+      return typeof e.orderId === "string" && typeof e.sessionId === "string";
     case "demo.reset":
       return true;
     default:
