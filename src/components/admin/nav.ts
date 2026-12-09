@@ -4,6 +4,7 @@ import {
   BadgePercent,
   ChefHat,
   Clock,
+  FileBarChart,
   History,
   LayoutDashboard,
   LayoutGrid,
@@ -29,11 +30,14 @@ export interface AdminNavGroup {
   items: AdminNavItem[];
 }
 
-/** The mockup's groups, plus Order history. Reports is plan 5's to add. */
+/** The mockup's groups, plus Order history. Reports is Owner only (permission `reports`). */
 export const ADMIN_NAV: readonly AdminNavGroup[] = [
   {
     titleKey: "navOverview",
-    items: [{ href: "/admin", labelKey: "navDashboard", icon: LayoutDashboard, permission: "dashboard" }],
+    items: [
+      { href: "/admin", labelKey: "navDashboard", icon: LayoutDashboard, permission: "dashboard" },
+      { href: "/admin/reports", labelKey: "navReports", icon: FileBarChart, permission: "reports" },
+    ],
   },
   {
     titleKey: "navService",

@@ -10,6 +10,7 @@ describe("admin nav", () => {
     expect(groups.map((g) => t(g.titleKey, "en"))).toEqual(["Overview", "Service", "Manage"]);
     expect(hrefs(groups)).toEqual([
       "/admin",
+      "/admin/reports",
       "/admin/orders",
       "/admin/history",
       "/kitchen",
@@ -31,6 +32,13 @@ describe("admin nav", () => {
   it("FullTime sees everything but Staff", () => {
     expect(hrefs(navFor("FullTime"))).not.toContain("/admin/staff");
     expect(hrefs(navFor("FullTime"))).toContain("/admin/menu");
+  });
+
+  it("Reports is Owner only, under Overview", () => {
+    expect(hrefs(navFor("FullTime"))).not.toContain("/admin/reports");
+    expect(hrefs(navFor("PartTime"))).not.toContain("/admin/reports");
+    expect(navFor("Owner")[0].items.map((i) => i.href)).toEqual(["/admin", "/admin/reports"]);
+    expect(breadcrumbFor("/admin/reports", "en")).toEqual([{ label: "Admin", href: "/admin" }, { label: "Reports" }]);
   });
 
   it("activeNavHref uses the longest prefix", () => {
