@@ -122,6 +122,9 @@ export const en = {
   readyAround: "Ready around {time}",
   noOrdersYet: "No orders yet.",
   orderCancelled: "This order was cancelled.",
+  awaitingPayment: "Waiting for payment",
+  goToBill: "Go to the bill",
+  orderSteps: "Order steps",
 
   // Errors
   genericError: "Something went wrong. Please try again.",
@@ -237,6 +240,9 @@ export const bm: Record<DictKey, string> = {
   readyAround: "Siap sekitar {time}",
   noOrdersYet: "Belum ada pesanan.",
   orderCancelled: "Pesanan ini telah dibatalkan.",
+  awaitingPayment: "Menunggu bayaran",
+  goToBill: "Pergi ke bil",
+  orderSteps: "Langkah pesanan",
 
   genericError: "Ada masalah. Sila cuba lagi.",
   retry: "Cuba lagi",
