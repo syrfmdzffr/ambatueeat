@@ -6,6 +6,7 @@ import {
   checkPassword,
   checkPromotion,
   checkTable,
+  itemInputOf,
   parseRinggit,
   ringgitInput,
   type ItemInput,
@@ -14,20 +15,7 @@ import {
 
 const seed = buildSeed(new Date("2026-12-09T11:00:00.000Z"));
 const nasiLemak = seed.items.find((i) => i.id === "item-nasi-lemak-ayam")!;
-const baseItem: ItemInput = {
-  categoryId: nasiLemak.categoryId,
-  nameEn: nasiLemak.nameEn,
-  nameBm: nasiLemak.nameBm,
-  descEn: nasiLemak.descEn,
-  descBm: nasiLemak.descBm,
-  priceSen: nasiLemak.priceSen,
-  imageUrl: nasiLemak.imageUrl,
-  halal: nasiLemak.halal,
-  spiceLevel: nasiLemak.spiceLevel,
-  allergens: [...nasiLemak.allergens],
-  prepTargetMin: nasiLemak.prepTargetMin,
-  available: nasiLemak.available,
-};
+const baseItem: ItemInput = itemInputOf(nasiLemak);
 
 function itemErrors(patch: Partial<ItemInput>) {
   const r = checkItem({ ...baseItem, ...patch });

@@ -108,6 +108,8 @@ runStoreContract(
       await serverClient!.item.update({ where: { id: itemId }, data: { priceSen } });
     },
   },
+  // re-enabled in Task 5
+  { skipAdmin: true },
 );
 
 const json = (body: unknown) => ({

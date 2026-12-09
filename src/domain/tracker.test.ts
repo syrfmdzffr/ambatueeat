@@ -39,6 +39,7 @@ const menuItem = (id: string, prepTargetMin: number): Item => ({
   allergens: [],
   prepTargetMin,
   available: true,
+  archived: false,
 });
 const menu = [menuItem("i-slow", 12), menuItem("i-fast", 8)];
 

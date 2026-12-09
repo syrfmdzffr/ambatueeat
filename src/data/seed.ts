@@ -39,7 +39,7 @@ const categories: Category[] = [
   { id: "cat-minuman", nameEn: "Drinks", nameBm: "Minuman", sortOrder: 4 },
 ];
 
-type MenuEntry = Omit<Item, "imageUrl" | "available" | "halal">;
+type MenuEntry = Omit<Item, "imageUrl" | "available" | "halal" | "archived">;
 
 const menu: MenuEntry[] = [
   // Nasi / Rice
@@ -502,6 +502,7 @@ export function buildSeed(now: Date, rngSeed = 42): SeedData {
     imageUrl: null,
     halal: true,
     available: true,
+    archived: false,
   }));
   const itemsById = new Map(items.map((i) => [i.id, i]));
 
@@ -510,6 +511,7 @@ export function buildSeed(now: Date, rngSeed = 42): SeedData {
     name: `Table ${i + 1}`,
     qrToken: qrToken(rng),
     status: "Available",
+    archived: false,
   }));
 
   const promotions: Promotion[] = [

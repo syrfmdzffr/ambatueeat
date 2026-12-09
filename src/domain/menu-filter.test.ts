@@ -34,6 +34,12 @@ describe("filterItems", () => {
     expect(filterItems(items, "zzz", "en")).toEqual([]);
   });
 
+  it("archived items are not on the diner menu", () => {
+    const archived = items.map((i) => (i.nameEn === "Teh Tarik" ? { ...i, archived: true, available: false } : i));
+    expect(names(filterItems(archived, "teh", "en"))).not.toContain("Teh Tarik");
+    expect(filterItems(archived, "", "en")).toHaveLength(items.length - 1);
+  });
+
   it("keeps sold-out items", () => {
     const soldOut = items.map((i) => (i.nameEn === "Teh Tarik" ? { ...i, available: false } : i));
     expect(names(filterItems(soldOut, "teh tarik", "en"))).toContain("Teh Tarik");

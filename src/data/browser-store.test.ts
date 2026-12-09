@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { itemInputOf } from "@/domain/admin-input";
 import type { AppEvent, EventBus } from "@/realtime/events";
 import { BrowserStore, STORAGE_KEY } from "./browser-store";
 import { buildSeed } from "./seed";
@@ -68,7 +69,7 @@ describe("BrowserStore", () => {
     expect(await b.getOrder(order.id)).toEqual(order);
     expect(await b.listOrders()).toEqual(await a.listOrders());
     const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
-    expect(raw.version).toBe(3);
+    expect(raw.version).toBe(4);
     expect(raw.seededAt).toBe(fixedNow().toISOString());
   });
 
@@ -81,7 +82,7 @@ describe("BrowserStore", () => {
     expect(await a.getOrder(order.id)).toEqual(order);
   });
 
-  it.each(["{not json", '{"version":0}', '{"version":1}', '{"version":2}', "null", "[]"])(
+  it.each(["{not json", '{"version":0}', '{"version":1}', '{"version":2}', '{"version":3}', "null", "[]"])(
     "recovers from corrupt storage: %s",
     async (raw) => {
       const storage = new MemoryStorage();
@@ -90,7 +91,7 @@ describe("BrowserStore", () => {
       const seed = buildSeed(fixedNow());
       expect(await store.listItems()).toEqual(seed.items);
       expect(await store.listOrders()).toHaveLength(seed.orders.length);
-      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(3);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(4);
     },
   );
 
@@ -173,6 +174,65 @@ describe("BrowserStore", () => {
 
     await expect(store.payBillShare(shares[1].id)).rejects.toMatchObject({ code: "BAD_TRANSITION" });
     expect(events).toEqual([]);
+  });
+
+  it("admin writes announce catalog.changed", async () => {
+    const events: AppEvent[] = [];
+    const bus: EventBus = { publish: (e) => void events.push(e), subscribe: () => () => {} };
+    const store = new BrowserStore({ storage: null, now: fixedNow, bus });
+    const expectOne = async (write: () => Promise<unknown>, kind: string) => {
+      events.length = 0;
+      await write();
+      expect(events).toEqual([{ type: "catalog.changed", kind }]);
+    };
+
+    const [item] = await store.listItems();
+    const input = itemInputOf(item);
+    await expectOne(() => store.createItem({ ...input, nameEn: "Nasi Kerabu" }), "menu");
+    await expectOne(() => store.setItemAvailable(item.id, false), "menu");
+    await expectOne(() => store.createCategory({ nameEn: "Desserts", nameBm: "Pencuci mulut", sortOrder: 5 }), "menu");
+    await expectOne(() => store.createTable({ name: "Patio 1" }), "tables");
+    await expectOne(
+      () =>
+        store.createPromotion({
+          code: "EID15",
+          percent: 15,
+          validFrom: "2026-12-01T00:00:00.000Z",
+          validTo: "2026-12-31T00:00:00.000Z",
+          active: true,
+        }),
+      "promotions",
+    );
+    await expectOne(
+      () => store.createEmployee({ name: "Siti", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 }),
+      "staff",
+    );
+
+    // A refused write publishes nothing.
+    events.length = 0;
+    await expect(store.createTable({ name: "Table 1" })).rejects.toMatchObject({ code: "DUPLICATE" });
+    await expect(store.createItem({ ...input, priceSen: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(store.deleteEmployee("emp-asyraf")).rejects.toMatchObject({ code: "LAST_OWNER" });
+    expect(events).toEqual([]);
+  });
+
+  it("deleting an item in a cart announces the cart change too", async () => {
+    const events: AppEvent[] = [];
+    const bus: EventBus = { publish: (e) => void events.push(e), subscribe: () => () => {} };
+    const store = new BrowserStore({ storage: null, now: fixedNow, bus });
+    const [first] = await store.listItems();
+    const item = await store.createItem({ ...itemInputOf(first), nameEn: "Nasi Kerabu" });
+    const table = (await store.listTables()).find((t) => t.status === "Available")!;
+    const session = await store.openSession(table.id);
+    const p = await store.joinSession(session.id, "Aina");
+    await store.setCartLine(session.id, p.id, item.id, 1);
+    events.length = 0;
+
+    await store.deleteItem(item.id);
+    expect(events).toEqual([
+      { type: "catalog.changed", kind: "menu" },
+      { type: "cart.changed", sessionId: session.id },
+    ]);
   });
 
   describe("stale seed", () => {
@@ -259,7 +319,7 @@ describe("BrowserStore", () => {
       storage.setItem(STORAGE_KEY, JSON.stringify(v1));
       const store = new BrowserStore({ storage, now: clock });
       expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
-      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ version: 3, seededAt: clock().toISOString() });
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}")).toMatchObject({ version: 4, seededAt: clock().toISOString() });
     });
 
     it("replaces version 2 data", async () => {
@@ -277,7 +337,30 @@ describe("BrowserStore", () => {
       const store = new BrowserStore({ storage, now: clock });
       expect(await store.listOrders()).toHaveLength(buildSeed(clock()).orders.length);
       const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}");
-      expect(raw).toMatchObject({ version: 3, billShares: [] });
+      expect(raw).toMatchObject({ version: 4, billShares: [] });
+    });
+
+    it("version 3 data is reseeded", async () => {
+      const { storage, clock } = setup("2026-12-09T06:00:00.000Z");
+      const seed = buildSeed(clock());
+      // Version 3 had no archived flags on items and tables.
+      const v3 = {
+        version: 3,
+        seededAt: clock().toISOString(),
+        ...seed,
+        items: seed.items.map((item) => ({ ...itemInputOf(item), id: item.id })),
+        tables: seed.tables.map((t) => ({ id: t.id, name: t.name, qrToken: t.qrToken, status: t.status })),
+        orders: [],
+        sessions: [],
+        participants: [],
+        cartLines: [],
+        billShares: [],
+      };
+      storage.setItem(STORAGE_KEY, JSON.stringify(v3));
+      const store = new BrowserStore({ storage, now: clock });
+      expect(await store.listOrders()).toHaveLength(seed.orders.length);
+      expect(await store.listItems()).toEqual(seed.items);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").version).toBe(4);
     });
   });
 });

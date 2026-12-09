@@ -4,6 +4,7 @@ import type {
   BillShare,
   Category,
   DiningTable,
+  Employee,
   Item,
   Order,
   OrderStatus,
@@ -12,7 +13,14 @@ import type {
   SplitMethod,
   TableSession,
 } from "@/domain/types";
-import { StoreError, isStoreErrorCode, type DataStore, type OrderFilter, type SessionView } from "./store";
+import {
+  StoreError,
+  isStoreErrorCode,
+  type DataStore,
+  type OrderFilter,
+  type OrderPage,
+  type SessionView,
+} from "./store";
 
 const seg = encodeURIComponent;
 
@@ -142,5 +150,82 @@ export class HttpStore implements DataStore {
 
   payBillShare(shareId: string): Promise<{ share: BillShare; order: Order }> {
     return this.request("POST", `/api/bill-shares/${seg(shareId)}/pay`);
+  }
+
+  // Admin methods land in HttpStore in plan 4 task 5; the contract skips them until then.
+  async createCategory(): Promise<Category> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async updateCategory(): Promise<Category> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async deleteCategory(): Promise<void> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async createItem(): Promise<Item> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async updateItem(): Promise<Item> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async deleteItem(): Promise<{ archived: boolean }> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async createTable(): Promise<DiningTable> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async updateTable(): Promise<DiningTable> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async deleteTable(): Promise<{ archived: boolean }> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async regenerateTableToken(): Promise<DiningTable> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async listPromotions(): Promise<Promotion[]> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async createPromotion(): Promise<Promotion> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async updatePromotion(): Promise<Promotion> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async deletePromotion(): Promise<void> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async listEmployees(): Promise<Employee[]> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async createEmployee(): Promise<Employee> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async updateEmployee(): Promise<Employee> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async deleteEmployee(): Promise<void> {
+    throw new Error("plan 4 task 5");
+  }
+
+  async pageOrders(): Promise<OrderPage> {
+    throw new Error("plan 4 task 5");
   }
 }

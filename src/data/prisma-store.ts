@@ -1,5 +1,6 @@
 // Real-mode DataStore over Prisma + SQLite. Behaves exactly like BrowserStore
 // (the shared contract in store.contract.ts runs against both). Server-only.
+import { itemInputOf } from "@/domain/admin-input";
 import { isValidQty, isValidRemarks, normalizeDisplayName } from "@/domain/limits";
 import { ACTIVE_ORDER_STATUSES, canTransition, formatOrderId } from "@/domain/order-status";
 import { calcTotals } from "@/domain/pricing";
@@ -10,6 +11,7 @@ import type {
   CartLine,
   Category,
   DiningTable,
+  Employee,
   Item,
   Order,
   OrderStatus,
@@ -23,7 +25,14 @@ import { publishSafely, type AppEvent, type EventBus } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
 import { buildSeed } from "./seed";
 import type { PaymentRefStore } from "./server-store";
-import { StoreError, splitOrThrow, type DataStore, type OrderFilter, type SessionView } from "./store";
+import {
+  StoreError,
+  splitOrThrow,
+  type DataStore,
+  type OrderFilter,
+  type OrderPage,
+  type SessionView,
+} from "./store";
 
 type Tx = Prisma.TransactionClient;
 
@@ -73,10 +82,19 @@ function toItem(r: ItemRow): Item {
     allergens: parseAllergens(r.allergens),
     prepTargetMin: r.prepTargetMin,
     available: r.available,
+    // TODO(plan 4 task 3): read the archived column.
+    archived: false,
   };
 }
 
-const toTable = (r: TableRow): DiningTable => ({ id: r.id, name: r.name, qrToken: r.qrToken, status: r.status });
+// TODO(plan 4 task 3): read the archived column.
+const toTable = (r: TableRow): DiningTable => ({
+  id: r.id,
+  name: r.name,
+  qrToken: r.qrToken,
+  status: r.status,
+  archived: false,
+});
 
 const toSession = (r: SessionRow): TableSession => ({
   id: r.id,
@@ -179,9 +197,17 @@ export async function seedDatabase(prisma: PrismaClient, now: Date): Promise<voi
 
       await tx.category.createMany({ data: seed.categories });
       await tx.item.createMany({
-        data: seed.items.map((i, position) => ({ ...i, position, allergens: JSON.stringify(i.allergens) })),
+        // TODO(plan 4 task 3): store archived once the column exists.
+        data: seed.items.map((i, position) => ({
+          ...itemInputOf(i),
+          id: i.id,
+          position,
+          allergens: JSON.stringify(i.allergens),
+        })),
       });
-      await tx.diningTable.createMany({ data: seed.tables.map((t, position) => ({ ...t, position })) });
+      await tx.diningTable.createMany({
+        data: seed.tables.map((t, position) => ({ id: t.id, name: t.name, qrToken: t.qrToken, status: t.status, position })),
+      });
       await tx.promotion.createMany({
         data: seed.promotions.map((p) => ({ ...p, validFrom: new Date(p.validFrom), validTo: new Date(p.validTo) })),
       });
@@ -636,5 +662,82 @@ export class PrismaStore implements DataStore, PaymentRefStore {
     }
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
     return toOrder(row);
+  }
+
+  // Admin methods land in PrismaStore in plan 4 task 3; the contract skips them until then.
+  async createCategory(): Promise<Category> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async updateCategory(): Promise<Category> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async deleteCategory(): Promise<void> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async createItem(): Promise<Item> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async updateItem(): Promise<Item> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async deleteItem(): Promise<{ archived: boolean }> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async createTable(): Promise<DiningTable> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async updateTable(): Promise<DiningTable> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async deleteTable(): Promise<{ archived: boolean }> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async regenerateTableToken(): Promise<DiningTable> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async listPromotions(): Promise<Promotion[]> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async createPromotion(): Promise<Promotion> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async updatePromotion(): Promise<Promotion> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async deletePromotion(): Promise<void> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async listEmployees(): Promise<Employee[]> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async createEmployee(): Promise<Employee> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async updateEmployee(): Promise<Employee> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async deleteEmployee(): Promise<void> {
+    throw new Error("plan 4 task 3");
+  }
+
+  async pageOrders(): Promise<OrderPage> {
+    throw new Error("plan 4 task 3");
   }
 }

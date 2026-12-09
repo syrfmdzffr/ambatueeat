@@ -33,6 +33,8 @@ export interface Item {
   allergens: string[];
   prepTargetMin: number;
   available: boolean;
+  /** Deleted while order history still names it: kept for history, hidden from menus and admin lists. */
+  archived: boolean;
 }
 
 export interface DiningTable {
@@ -40,6 +42,8 @@ export interface DiningTable {
   name: string;
   qrToken: string;
   status: TableStatus;
+  /** Deleted while orders or sessions still point at it: its token no longer opens a session. */
+  archived: boolean;
 }
 
 export interface TableSession {

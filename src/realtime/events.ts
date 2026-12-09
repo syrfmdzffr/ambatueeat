@@ -8,7 +8,12 @@ export type AppEvent =
   | { type: "cart.changed"; sessionId: string }
   /** An order's bill shares were split again or one was paid. */
   | { type: "bill.changed"; orderId: string; sessionId: string }
+  /** An admin write changed the menu, tables, promotions or staff. */
+  | { type: "catalog.changed"; kind: CatalogKind }
   | { type: "demo.reset" };
+
+export const CATALOG_KINDS = ["menu", "tables", "promotions", "staff"] as const;
+export type CatalogKind = (typeof CATALOG_KINDS)[number];
 
 export type AppEventListener = (e: AppEvent) => void;
 
@@ -29,6 +34,8 @@ export function isAppEvent(v: unknown): v is AppEvent {
       return typeof e.sessionId === "string";
     case "bill.changed":
       return typeof e.orderId === "string" && typeof e.sessionId === "string";
+    case "catalog.changed":
+      return (CATALOG_KINDS as readonly unknown[]).includes(e.kind);
     case "demo.reset":
       return true;
     default:

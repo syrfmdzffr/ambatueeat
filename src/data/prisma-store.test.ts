@@ -29,6 +29,8 @@ runStoreContract(
       await clientOf.get(store)!.item.update({ where: { id: itemId }, data: { priceSen } });
     },
   },
+  // re-enabled in Task 3
+  { skipAdmin: true },
 );
 
 describe("PrismaStore", () => {

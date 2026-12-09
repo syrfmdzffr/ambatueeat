@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { invoiceLines, invoicePayments, promoState, refundDueSen } from "./invoice";
 import type { BillShare, Item, Order, Participant, Promotion } from "./types";
 
-const items = [
+const items: Item[] = [
   {
     id: "item-nasi-lemak",
     categoryId: "cat-rice",
@@ -17,6 +17,7 @@ const items = [
     allergens: [],
     prepTargetMin: 10,
     available: true,
+    archived: false,
   },
   {
     id: "item-teh-tarik",
@@ -32,8 +33,9 @@ const items = [
     allergens: ["dairy"],
     prepTargetMin: 3,
     available: true,
+    archived: false,
   },
-] as Item[];
+];
 
 const participants: Participant[] = [
   { id: "p-aina", sessionId: "s-1", displayName: "Aina" },

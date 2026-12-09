@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { calcTotals } from "@/domain/pricing";
 import { splitBill } from "@/domain/split";
+import { itemInputOf, type ItemInput, type PromotionInput } from "@/domain/admin-input";
 import type { DiningTable } from "@/domain/types";
 import type { DataStore, StoreErrorCode } from "./store";
 
@@ -68,7 +69,44 @@ export interface ContractFixtures {
   setItemPrice(store: DataStore, itemId: string, priceSen: number): Promise<void>;
 }
 
-export function runStoreContract(name: string, make: () => Promise<DataStore>, fixtures: ContractFixtures): void {
+/** A valid new dish in the seed's Rice category. */
+const newItem = (patch: Partial<ItemInput> = {}): ItemInput => ({
+  categoryId: "cat-nasi",
+  nameEn: "Nasi Kerabu",
+  nameBm: "Nasi Kerabu",
+  descEn: "Blue rice with herbs",
+  descBm: "Nasi biru dengan ulam",
+  priceSen: 1490,
+  imageUrl: "https://example.my/kerabu.jpg",
+  halal: true,
+  spiceLevel: 1,
+  allergens: ["fish"],
+  prepTargetMin: 12,
+  available: true,
+  ...patch,
+});
+
+/** A promotion open from 2020 to 2099, so it is usable whatever the store's clock says. */
+const newPromo = (patch: Partial<PromotionInput> = {}): PromotionInput => ({
+  code: "EID15",
+  percent: 15,
+  validFrom: "2020-01-01T00:00:00.000Z",
+  validTo: "2099-12-31T00:00:00.000Z",
+  active: true,
+  ...patch,
+});
+
+export interface ContractOptions {
+  /** Temporary: skips the admin cases for a store that does not have the admin methods yet. */
+  skipAdmin?: boolean;
+}
+
+export function runStoreContract(
+  name: string,
+  make: () => Promise<DataStore>,
+  fixtures: ContractFixtures,
+  options: ContractOptions = {},
+): void {
   describe(`DataStore contract: ${name}`, () => {
     it("lists 25 items, 12 tables and 4 categories", async () => {
       const store = await make();
@@ -547,6 +585,263 @@ export function runStoreContract(name: string, make: () => Promise<DataStore>, f
         expect(listB.map((o) => o.id)).toEqual([onlyB.id]);
         expect(await store.listOrders({ sessionId: b.session.id, statuses: ["New"] })).toEqual([]);
         expect(await store.listOrders({ sessionId: "no-such-session" })).toEqual([]);
+      });
+    });
+
+    (options.skipAdmin ? describe.skip : describe)("admin", () => {
+      it("categories: create, update and list in sort order", async () => {
+        const store = await make();
+        const created = await store.createCategory({ nameEn: " Desserts ", nameBm: "Pencuci mulut", sortOrder: 5 });
+        expect(created).toMatchObject({ nameEn: "Desserts", nameBm: "Pencuci mulut", sortOrder: 5 });
+        expect(typeof created.id).toBe("string");
+        let list = await store.listCategories();
+        expect(list.at(-1)).toEqual(created);
+        for (let i = 1; i < list.length; i++) expect(list[i - 1].sortOrder).toBeLessThanOrEqual(list[i].sortOrder);
+
+        const updated = await store.updateCategory(created.id, { nameEn: "Sweets", nameBm: "Manisan", sortOrder: 0 });
+        expect(updated).toEqual({ id: created.id, nameEn: "Sweets", nameBm: "Manisan", sortOrder: 0 });
+        list = await store.listCategories();
+        expect(list[0]).toEqual(updated);
+
+        await expectStoreError(store.createCategory({ nameEn: "", nameBm: "X", sortOrder: 1 }), "BAD_REQUEST");
+        await expectStoreError(store.updateCategory(created.id, { nameEn: "X", nameBm: "X", sortOrder: -1 }), "BAD_REQUEST");
+        await expectStoreError(store.updateCategory("no-such-cat", { nameEn: "X", nameBm: "X", sortOrder: 1 }), "NOT_FOUND");
+        expect((await store.listCategories()).find((c) => c.id === created.id)).toEqual(updated);
+      });
+
+      it("a category with items and a used promotion cannot be deleted", async () => {
+        const store = await make();
+        const [seedCategory] = await store.listCategories();
+        await expectStoreError(store.deleteCategory(seedCategory.id), "IN_USE");
+        expect((await store.listCategories()).map((c) => c.id)).toContain(seedCategory.id);
+
+        const { session } = await sessionWithCart(store);
+        await store.createOrder(session.id, "raya10");
+        await expectStoreError(store.deletePromotion("promo-raya10"), "IN_USE");
+        expect(await store.findPromo("RAYA10")).not.toBeNull();
+
+        const category = await store.createCategory({ nameEn: "Desserts", nameBm: "Pencuci mulut", sortOrder: 5 });
+        await store.deleteCategory(category.id);
+        expect((await store.listCategories()).map((c) => c.id)).not.toContain(category.id);
+        const promo = await store.createPromotion(newPromo());
+        await store.deletePromotion(promo.id);
+        expect(await store.findPromo("EID15")).toBeNull();
+        await expectStoreError(store.deleteCategory("no-such-cat"), "NOT_FOUND");
+        await expectStoreError(store.deletePromotion("no-such-promo"), "NOT_FOUND");
+      });
+
+      it("items: create validates and round-trips", async () => {
+        const store = await make();
+        const input = newItem({ nameEn: "  Nasi Kerabu  ", allergens: ["fish", "egg", "fish"] });
+        const item = await store.createItem(input);
+        expect(item.id).toMatch(/^item-nasi-kerabu/);
+        expect(item).toEqual({ ...newItem({ allergens: ["egg", "fish"] }), id: item.id, archived: false });
+        expect((await store.listItems()).find((i) => i.id === item.id)).toEqual(item);
+        // A second dish with the same name gets its own id.
+        const twin = await store.createItem(newItem());
+        expect(twin.id).not.toBe(item.id);
+        expect(twin.id).toMatch(/^item-nasi-kerabu-\d+$/);
+
+        await expectStoreError(store.createItem(newItem({ priceSen: 0 })), "BAD_REQUEST");
+        await expectStoreError(store.createItem(newItem({ categoryId: "no-such-cat" })), "BAD_REQUEST");
+        await expectStoreError(store.createItem(newItem({ imageUrl: "javascript:alert(1)" })), "BAD_REQUEST");
+        await expectStoreError(store.updateItem("no-such-item", newItem()), "NOT_FOUND");
+        await expectStoreError(store.updateItem(item.id, newItem({ categoryId: "no-such-cat" })), "BAD_REQUEST");
+
+        const updated = await store.updateItem(item.id, newItem({ priceSen: 1590, imageUrl: "" }));
+        expect(updated).toMatchObject({ id: item.id, priceSen: 1590, imageUrl: null, archived: false });
+        const table = (await availableTables(store))[0];
+        const session = await store.openSession(table.id);
+        const p = await store.joinSession(session.id, "Aina");
+        await store.setCartLine(session.id, p.id, item.id, 2);
+        const order = await store.createOrder(session.id);
+        expect(order.items).toEqual([
+          { itemId: item.id, participantId: p.id, qty: 2, unitPriceSen: 1590, remarks: "" },
+        ]);
+      });
+
+      it("deleting an item used in past orders archives it and keeps history names", async () => {
+        const store = await make();
+        const [served] = await store.listOrders({ statuses: ["Served"] });
+        const itemId = served.items[0].itemId;
+        expect(await store.deleteItem(itemId)).toEqual({ archived: true });
+
+        const item = (await store.listItems()).find((i) => i.id === itemId);
+        expect(item).toMatchObject({ archived: true, available: false });
+        expect((await store.getOrder(served.id))?.items.map((i) => i.itemId)).toContain(itemId);
+
+        const table = (await availableTables(store))[0];
+        const session = await store.openSession(table.id);
+        const p = await store.joinSession(session.id, "Aina");
+        await expectStoreError(store.setCartLine(session.id, p.id, itemId, 1), "ITEM_UNAVAILABLE");
+        await expectStoreError(store.updateItem(itemId, itemInputOf(item!)), "BAD_REQUEST");
+        await expectStoreError(store.setItemAvailable(itemId, true), "BAD_REQUEST");
+        await expectStoreError(store.deleteItem("no-such-item"), "NOT_FOUND");
+      });
+
+      it("deleting an unused item removes it and its cart lines", async () => {
+        const store = await make();
+        const item = await store.createItem(newItem());
+        const { session, participant, item: other } = await sessionWithCart(store);
+        await store.setCartLine(session.id, participant.id, item.id, 1);
+        expect((await store.getSession(session.id)).lines).toHaveLength(2);
+
+        expect(await store.deleteItem(item.id)).toEqual({ archived: false });
+        expect((await store.listItems()).map((i) => i.id)).not.toContain(item.id);
+        expect((await store.getSession(session.id)).lines.map((l) => l.itemId)).toEqual([other.id]);
+      });
+
+      it("tables: create, rename and duplicate names", async () => {
+        const store = await make();
+        const table = await store.createTable({ name: " Patio 1 " });
+        expect(table).toMatchObject({ name: "Patio 1", status: "Available", archived: false });
+        expect(table.qrToken).toMatch(/^[a-z0-9]{10}$/);
+        expect(await store.getTableByToken(table.qrToken)).toEqual(table);
+        expect(await store.listTables()).toContainEqual(table);
+
+        await expectStoreError(store.createTable({ name: "table 3" }), "DUPLICATE");
+        await expectStoreError(store.createTable({ name: "" }), "BAD_REQUEST");
+        await expectStoreError(store.updateTable(table.id, { name: "TABLE 3" }), "DUPLICATE");
+
+        const renamed = await store.updateTable(table.id, { name: "Patio One" });
+        expect(renamed).toEqual({ ...table, name: "Patio One" });
+        // Changing only the case of its own name is not a clash.
+        expect((await store.updateTable(table.id, { name: "PATIO ONE" })).name).toBe("PATIO ONE");
+        await expectStoreError(store.updateTable("no-such-table", { name: "X" }), "NOT_FOUND");
+      });
+
+      it("an occupied table cannot be deleted or re-tokened", async () => {
+        const store = await make();
+        const { table, session } = await sessionWithCart(store, 0);
+        await store.markOrderPaid((await store.createOrder(session.id)).id);
+        const waiting = (await availableTables(store))[0];
+        await store.openSession(waiting.id);
+
+        for (const t of [table, waiting]) {
+          await expectStoreError(store.deleteTable(t.id), "TABLE_OCCUPIED");
+          await expectStoreError(store.regenerateTableToken(t.id), "TABLE_OCCUPIED");
+          expect((await store.getTableByToken(t.qrToken))?.id).toBe(t.id);
+        }
+      });
+
+      it("regenerating a token retires the old one", async () => {
+        const store = await make();
+        const [table] = await availableTables(store);
+        const fresh = await store.regenerateTableToken(table.id);
+        expect(fresh).toMatchObject({ id: table.id, name: table.name });
+        expect(fresh.qrToken).toMatch(/^[a-z0-9]{10}$/);
+        expect(fresh.qrToken).not.toBe(table.qrToken);
+        expect(await store.getTableByToken(fresh.qrToken)).toEqual(fresh);
+        expect(await store.getTableByToken(table.qrToken)).toBeNull();
+        await expectStoreError(store.regenerateTableToken("no-such-table"), "NOT_FOUND");
+      });
+
+      it("deleting a table with history archives it and retires its token", async () => {
+        const store = await make();
+        const served = await store.listOrders({ statuses: ["Served"] });
+        const available = new Set((await availableTables(store)).map((t) => t.id));
+        const tableId = served.find((o) => available.has(o.tableId))!.tableId;
+        const table = (await store.listTables()).find((t) => t.id === tableId)!;
+
+        expect(await store.deleteTable(tableId)).toEqual({ archived: true });
+        expect(await store.getTableByToken(table.qrToken)).toBeNull();
+        await expectStoreError(store.openSession(tableId), "NOT_FOUND");
+        await expectStoreError(store.updateTable(tableId, { name: "Back again" }), "NOT_FOUND");
+        await expectStoreError(store.regenerateTableToken(tableId), "NOT_FOUND");
+        expect((await store.listTables()).find((t) => t.id === tableId)?.archived).toBe(true);
+        const history = await store.listOrders({ statuses: ["Served"] });
+        expect(history.filter((o) => o.tableId === tableId).length).toBe(served.filter((o) => o.tableId === tableId).length);
+        // Its name is free again.
+        expect((await store.createTable({ name: table.name })).name).toBe(table.name);
+
+        const unused = await store.createTable({ name: "Patio 1" });
+        expect(await store.deleteTable(unused.id)).toEqual({ archived: false });
+        expect((await store.listTables()).map((t) => t.id)).not.toContain(unused.id);
+        await expectStoreError(store.deleteTable("no-such-table"), "NOT_FOUND");
+      });
+
+      it("promotions: CRUD with normalised codes", async () => {
+        const store = await make();
+        const promo = await store.createPromotion(newPromo({ code: " eid15 " }));
+        expect(promo).toMatchObject({ code: "EID15", percent: 15, active: true });
+        expect(await store.findPromo("Eid15")).toEqual(promo);
+        const codes = (await store.listPromotions()).map((p) => p.code);
+        expect(codes).toEqual([...codes].sort());
+        expect(codes).toContain("EID15");
+
+        await expectStoreError(store.createPromotion(newPromo({ code: "raya10" })), "DUPLICATE");
+        await expectStoreError(store.updatePromotion(promo.id, newPromo({ code: "RAYA10" })), "DUPLICATE");
+        await expectStoreError(store.createPromotion(newPromo({ code: "NEW1", percent: 0 })), "BAD_REQUEST");
+        await expectStoreError(store.updatePromotion("no-such-promo", newPromo()), "NOT_FOUND");
+
+        const off = await store.updatePromotion(promo.id, newPromo({ active: false }));
+        expect(off).toEqual({ ...promo, active: false });
+        const { session } = await sessionWithCart(store);
+        await expectStoreError(store.createOrder(session.id, "EID15"), "PROMO_INVALID");
+      });
+
+      it("staff: CRUD and the last Owner", async () => {
+        const store = await make();
+        const staff = await store.listEmployees();
+        expect(staff).toHaveLength(4);
+        expect(staff[0].id).toBe("emp-asyraf");
+
+        const siti = await store.createEmployee({ name: " Siti ", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 });
+        expect(siti).toEqual({ id: siti.id, name: "Siti", role: "PartTime", type: "PartTime", hourlyRateSen: 1200 });
+        expect(siti.id).toMatch(/^emp-siti/);
+        expect(await store.listEmployees()).toContainEqual(siti);
+        await expectStoreError(
+          store.createEmployee({ name: "Siti", role: "PartTime", type: "FullTime", hourlyRateSen: null }),
+          "BAD_REQUEST",
+        );
+
+        const asyraf = staff[0];
+        const demoted = { name: asyraf.name, role: "FullTime" as const, type: "FullTime" as const, hourlyRateSen: null };
+        await expectStoreError(store.updateEmployee(asyraf.id, demoted), "LAST_OWNER");
+        await expectStoreError(store.deleteEmployee(asyraf.id), "LAST_OWNER");
+        expect((await store.listEmployees())[0]).toEqual(asyraf);
+
+        await store.updateEmployee("emp-zahid", { name: "Zahid", role: "Owner", type: "FullTime", hourlyRateSen: null });
+        expect((await store.updateEmployee(asyraf.id, demoted)).role).toBe("FullTime");
+        expect((await store.listEmployees())[0].id).toBe("emp-zahid");
+
+        await store.deleteEmployee(siti.id);
+        expect((await store.listEmployees()).map((e) => e.id)).not.toContain(siti.id);
+        await expectStoreError(store.deleteEmployee("no-such-emp"), "NOT_FOUND");
+        await expectStoreError(store.updateEmployee("no-such-emp", demoted), "NOT_FOUND");
+      });
+
+      it("pageOrders pages newest first with a total; until is exclusive", async () => {
+        const store = await make();
+        const filter = { statuses: ["Served" as const] };
+        const all = await store.listOrders(filter);
+        expect(all.length).toBeGreaterThan(40);
+        const first = await store.pageOrders(filter, { offset: 0, limit: 20 });
+        const second = await store.pageOrders(filter, { offset: 20, limit: 20 });
+        expect(first.total).toBe(all.length);
+        expect(second.total).toBe(all.length);
+        expect([...first.orders, ...second.orders]).toEqual(all.slice(0, 40));
+        const beyond = await store.pageOrders(filter, { offset: all.length, limit: 20 });
+        expect(beyond).toEqual({ orders: [], total: all.length });
+
+        const newest = all[0];
+        const until = { ...filter, until: newest.createdAt };
+        const before = await store.listOrders(until);
+        expect(before.map((o) => o.id)).not.toContain(newest.id);
+        for (const o of before) expect(Date.parse(o.createdAt)).toBeLessThan(Date.parse(newest.createdAt));
+        expect((await store.pageOrders(until, { offset: 0, limit: 100 })).orders.map((o) => o.id)).not.toContain(
+          newest.id,
+        );
+        expect(await store.listOrders({ until: "not a date" })).toEqual([]);
+
+        for (const page of [
+          { offset: 0, limit: 0 },
+          { offset: 0, limit: 101 },
+          { offset: -1, limit: 20 },
+          { offset: 1.5, limit: 20 },
+        ]) {
+          await expectStoreError(store.pageOrders(filter, page), "BAD_REQUEST");
+        }
       });
     });
 

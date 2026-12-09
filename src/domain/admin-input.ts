@@ -31,6 +31,24 @@ export type InputIssue = "required" | "tooLong" | "outOfRange" | "format" | "ord
 export type FieldErrors<T> = Partial<Record<Extract<keyof T, string>, InputIssue>>;
 export type Checked<T> = { ok: true; value: T } | { ok: false; errors: FieldErrors<T> };
 
+/** An item's editable fields (no id, no archived flag): prefills the edit form. */
+export function itemInputOf(item: Item): ItemInput {
+  return {
+    categoryId: item.categoryId,
+    nameEn: item.nameEn,
+    nameBm: item.nameBm,
+    descEn: item.descEn,
+    descBm: item.descBm,
+    priceSen: item.priceSen,
+    imageUrl: item.imageUrl,
+    halal: item.halal,
+    spiceLevel: item.spiceLevel,
+    allergens: [...item.allergens],
+    prepTargetMin: item.prepTargetMin,
+    available: item.available,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Money
 
