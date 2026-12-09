@@ -140,24 +140,12 @@ describe("AdminShell", () => {
     expect(screen.queryByRole("link", { name: /Menu items/ })).not.toBeInTheDocument();
   });
 
-  it("/admin shows the Owner a card per section", () => {
+  it("/admin shows the Owner the dashboard", async () => {
     nav.pathname = "/admin";
     renderAdmin(<AdminHome />);
     expect(nav.replace).not.toHaveBeenCalled();
-    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
-    for (const [name, href] of [
-      ["Live orders", "/admin/orders"],
-      ["Order history", "/admin/history"],
-      ["Kitchen", "/kitchen"],
-      ["Tables & QR", "/admin/tables"],
-      ["Menu items", "/admin/menu"],
-      ["Categories", "/admin/categories"],
-      ["Promotions", "/admin/promotions"],
-      ["Staff", "/admin/staff"],
-    ]) {
-      expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("href", href);
-    }
-    expect(screen.getByText("Sales charts and insights are coming soon.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Good evening, Asyraf" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Date range" })).toBeInTheDocument();
   });
 
   it("the top bar sticks only on wide screens, and focused fields scroll clear of it", () => {
