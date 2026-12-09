@@ -140,6 +140,27 @@ describe("BillScreen", () => {
     expect(order.status).toBe("PendingPayment");
   });
 
+  it("the mock sheet is a modal dialog: focus moves in, Escape closes it, focus returns", async () => {
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+    try {
+      await renderBill();
+      const opener = screen.getByRole("button", { name: /Pay my share/ });
+      opener.focus();
+      fireEvent.click(opener);
+      const sheet = await screen.findByRole("dialog", { name: "Simulated payment" });
+      expect(sheet.tagName).toBe("DIALOG");
+      expect(showModal).toHaveBeenCalledTimes(1);
+      expect(sheet).toHaveAttribute("open");
+      expect(within(sheet).getByRole("button", { name: "Pay now" })).toHaveFocus();
+
+      fireEvent.keyDown(within(sheet).getByRole("button", { name: "Pay now" }), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("button", { name: /Pay my share/ })).toHaveFocus());
+    } finally {
+      showModal.mockRestore();
+    }
+  });
+
   it("paying the last share shows sent to kitchen", async () => {
     const { store, order } = await renderBill();
     fireEvent.click(screen.getByRole("button", { name: /Pay my share/ }));
