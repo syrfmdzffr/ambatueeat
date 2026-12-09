@@ -36,6 +36,8 @@ interface ReportsState {
   draft: ReportDates;
   applied: ReportDates;
   rangeError: boolean;
+  /** Today's Malaysia date: the date pickers offer nothing later (a future day has no sales). */
+  today: string;
 }
 
 /** The last 7 Malaysia days, `now`'s day included. */
@@ -188,7 +190,7 @@ export function Reports({ now = systemNow }: { now?: () => Date }) {
   // The default dates need the clock: read it after mount (the prerender reads no time).
   const init = useEffectEvent(() => {
     const dates = defaultReportDates(now());
-    setState({ draft: dates, applied: dates, rangeError: false });
+    setState({ draft: dates, applied: dates, rangeError: false, today: dates.to });
   });
   useEffect(() => {
     const id = setTimeout(init, 0);
@@ -229,6 +231,7 @@ export function Reports({ now = systemNow }: { now?: () => Date }) {
               {...control}
               type="date"
               value={state?.draft.from ?? ""}
+              max={state?.today}
               disabled={!state}
               onChange={(e) => setDraft({ from: e.target.value })}
               className={controlClass}
@@ -245,6 +248,7 @@ export function Reports({ now = systemNow }: { now?: () => Date }) {
               {...control}
               type="date"
               value={state?.draft.to ?? ""}
+              max={state?.today}
               disabled={!state}
               onChange={(e) => setDraft({ to: e.target.value })}
               className={controlClass}

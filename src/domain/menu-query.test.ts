@@ -48,12 +48,18 @@ describe("parseMenuQuery", () => {
       "RM12.90 and below",
       "RM12.90 ke bawah",
       "kurang dari RM12.90",
+      "under 12.90 ringgit",
+      "bawah 12.90 ringgit",
+      "12.90rm and under",
+      "RM12.90 or less",
     ])
       expect(parse(text).query.maxPriceSen, text).toBe(1290);
     const bare = parse("under RM");
     expect(bare.query.maxPriceSen).toBeNull();
     expect(bare.unknown).toContain("rm");
     expect(parse("under RM1.234").query.maxPriceSen).toBeNull();
+    // The unit is part of the amount: nothing is left over as an unknown word.
+    expect(parse("tak pedas bawah 10 ringgit")).toMatchObject({ unknown: [], query: { maxPriceSen: 1000, spice: "none" } });
     for (const id of matchIds("under RM12.90")) expect(byId(id).priceSen).toBeLessThanOrEqual(1290);
     expect(matchIds("under RM12.90")).toContain("item-nasi-lemak-ayam"); // 1290: the cap is inclusive
   });

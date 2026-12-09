@@ -35,6 +35,9 @@ describe("Reports", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Reports" })).toBeInTheDocument();
     expect(screen.getByLabelText("From")).toHaveValue("2026-12-03");
     expect(screen.getByLabelText("To")).toHaveValue("2026-12-09");
+    // The pickers stop at today: a future day has no sales to report.
+    expect(screen.getByLabelText("From")).toHaveAttribute("max", "2026-12-09");
+    expect(screen.getByLabelText("To")).toHaveAttribute("max", "2026-12-09");
     expect(spy).toHaveBeenLastCalledWith({ from: "2026-12-03", to: "2026-12-09" });
     expect(bodyRows("Per day")).toHaveLength(7);
     const insights = await store.getInsights({ from: "2026-12-03", to: "2026-12-09" });

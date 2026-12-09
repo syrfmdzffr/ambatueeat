@@ -118,12 +118,13 @@ const NOT_SPICY = new RegExp(
   `${B}(?:not spicy|no spicy|no spice|tak nak pedas|tak pedas|tidak pedas|x pedas)${E}`,
   "gu",
 );
-const AMOUNT = "(?:rm\\s*)?(\\d+(?:\\.\\d+)?)";
+// "RM15", "15", "15 ringgit" or "15rm": the unit is part of the amount, so it is never left over.
+const AMOUNT = "(?:rm\\s*)?(\\d+(?:\\.\\d+)?)(?:\\s*(?:ringgit|rm)(?![\\p{L}\\p{N}]))?";
 const PRICE_BEFORE = new RegExp(
   `${B}(?:under|below|less than|maximum|max|bawah|kurang dari|tak lebih dari|tak lebih|<)\\s*${AMOUNT}${E}`,
   "u",
 );
-const PRICE_AFTER = new RegExp(`${B}${AMOUNT}\\s*(?:and below|ke bawah)${E}`, "u");
+const PRICE_AFTER = new RegExp(`${B}${AMOUNT}\\s*(?:and below|and under|or less|ke bawah)${E}`, "u");
 const EXCLUSION_WORDS: [string, ExclusionId][] = EXCLUSIONS.flatMap((id) =>
   EXCLUSION_RULES[id].words.map((w): [string, ExclusionId] => [w, id]),
 )

@@ -255,22 +255,22 @@ describe("KitchenBoard", () => {
     const stats = kitchenStats(await store.listOrders(), KITCHEN_NOW);
     expect(stats.avgPrepSecToday).not.toBeNull();
     const header = screen.getByRole("banner");
-    const expected = `Avg prep today ${formatMinSec(stats.avgPrepSecToday!)}`;
+    const expected = `Avg prep today: ${formatMinSec(stats.avgPrepSecToday!)}`;
     expect(await within(header).findByText(expected)).toBeInTheDocument();
-    expect(expected).toMatch(/Avg prep today \d+m \d{1,2}s/);
+    expect(expected).toMatch(/Avg prep today: \d+m \d{1,2}s/);
   });
 
   it("updates when an order becomes ready", async () => {
     const { clock } = await renderKitchen();
     const header = screen.getByRole("banner");
-    const before = (await within(header).findByText(/Avg prep today \d+m \d{1,2}s/)).textContent;
+    const before = (await within(header).findByText(/Avg prep today: \d+m \d{1,2}s/)).textContent;
     fireEvent.click(within(ticket("Table 3")).getByRole("button", { name: "Start cooking" }));
     await waitFor(() => expect(articleNames(region("Cooking"))).toContain("Table 3"));
     clock.now = new Date(KITCHEN_NOW.getTime() + 4 * 60_000);
     fireEvent.click(within(ticket("Table 3")).getByRole("button", { name: "Mark ready" }));
     await waitFor(() => expect(articleNames(region("Ready to serve"))).toContain("Table 3"));
     await waitFor(() =>
-      expect(within(header).getByText(/Avg prep today \d+m \d{1,2}s/).textContent).not.toBe(before),
+      expect(within(header).getByText(/Avg prep today: \d+m \d{1,2}s/).textContent).not.toBe(before),
     );
   });
 
@@ -288,6 +288,6 @@ describe("KitchenBoard", () => {
         avgPrepTodaySec={null}
       />,
     );
-    expect(screen.getByText("Avg prep today —")).toBeInTheDocument();
+    expect(screen.getByText("Avg prep today: —")).toBeInTheDocument();
   });
 });

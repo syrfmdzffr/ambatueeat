@@ -3,7 +3,7 @@
 // chips, the shared-cart line, dish cards with Add / − n +, and a sticky "View cart" bar above
 // the tab bar. With the AI build flag, words the rules did not understand can be handed to
 // "Ask AI" (one request at a time, never per keystroke); its picks are badged like rule matches.
-import { Search, Users } from "lucide-react";
+import { Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useRef, useState } from "react";
 import type { AssistantAnswer } from "@/assistant/ai-answer";
@@ -138,10 +138,24 @@ export function MenuScreen() {
                 askAi();
               }
             }}
-            placeholder={t("searchAskPlaceholder", lang)}
+            placeholder={t("searchAskExample", lang)}
             autoComplete="off"
-            className="min-h-11 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
+            enterKeyHint="search"
+            className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:appearance-none"
           />
+          {query !== "" ? (
+            <button
+              type="button"
+              aria-label={t("clearSearch", lang)}
+              onClick={() => {
+                setQuery("");
+                document.getElementById(searchId)?.focus();
+              }}
+              className={cx("-mr-2 flex size-11 flex-none items-center justify-center rounded-full hover:bg-surface", focusRing)}
+            >
+              <X aria-hidden size={20} />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -199,7 +213,10 @@ export function MenuScreen() {
         ) : null}
 
         {!assistant && matches.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted">{tf("noResults", lang, { q: query.trim() })}</p>
+          <div className="flex flex-col gap-1 py-8 text-center text-sm text-muted">
+            <p>{tf("noResults", lang, { q: query.trim() })}</p>
+            <p>{t("searchTryHint", lang)}</p>
+          </div>
         ) : (
           matches.map((item) => renderCard(item, assistant))
         )}

@@ -65,7 +65,8 @@ export function kpiTiles(insights: Insights, lang: Lang, compareLabel: string): 
       label: t("kpiAvgPrep", lang),
       value: cur.avgPrepSec === null ? "—" : formatMinSec(cur.avgPrepSec),
       change: prep && {
-        text: `${sign(prep.abs)}${tf(prep.abs > 0 ? "slower" : "faster", lang, { t: formatMinSec(Math.abs(prep.abs)) })} ${compareLabel}`,
+        // "1m 3s slower", never "+1m 3s slower" or "-1m 3s faster": the word carries the direction.
+        text: `${tf(prep.abs > 0 ? "slower" : "faster", lang, { t: formatMinSec(Math.abs(prep.abs)) })} ${compareLabel}`,
         trend: trendOf(prep.abs, false),
         up: prep.abs > 0,
       },

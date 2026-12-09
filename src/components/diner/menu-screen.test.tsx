@@ -80,7 +80,8 @@ describe("MenuScreen", () => {
   it("plain search is unchanged", async () => {
     await renderDiner(<MenuScreen />);
     const search = screen.getByRole("searchbox", { name: "Search or ask the menu" });
-    expect(search).toHaveAttribute("placeholder", "Search or ask the menu");
+    expect(search).toHaveAttribute("placeholder", 'Try "not spicy under RM15"');
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
     fireEvent.change(search, { target: { value: "tom yum" } });
     expect(card("Beef Tom Yum")).toBeInTheDocument();
     expect(card("Seafood Tom Yum")).toBeInTheDocument();
@@ -91,7 +92,13 @@ describe("MenuScreen", () => {
     fireEvent.change(search, { target: { value: "zzz" } });
     expect(screen.queryAllByRole("article")).toHaveLength(0);
     expect(screen.getByText('No dishes match "zzz"')).toBeInTheDocument();
+    expect(screen.getByText(/ask like "no peanuts"/)).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
+    // Our own clear button (44 px, in the palette) replaces the browser's small blue one.
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(card("Nasi Lemak Ayam")).toBeInTheDocument();
   });
 
   it("ask the menu highlights matches with a Match badge", async () => {
@@ -129,7 +136,7 @@ describe("MenuScreen", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search or ask the menu" }), {
       target: { value: "spicy and cheap" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Ignored: cheap");
+    expect(screen.getByRole("status")).toHaveTextContent("Not understood: cheap");
   });
 
   it("no Ask AI button without the AI flag", async () => {
@@ -171,7 +178,7 @@ describe("MenuScreen", () => {
     await renderDiner(<MenuScreen />);
     const search = screen.getByRole("searchbox", { name: "Search or ask the menu" });
     fireEvent.change(search, { target: { value: "cheap" } });
-    expect(screen.getByRole("status")).toHaveTextContent("Ignored: cheap");
+    expect(screen.getByRole("status")).toHaveTextContent("Not understood: cheap");
     expect(screen.getByRole("button", { name: "Ask AI" })).toBeInTheDocument();
     fireEvent.keyDown(search, { key: "Enter" });
     expect(await screen.findByText("AI picked 1 dish")).toBeInTheDocument();
@@ -221,7 +228,7 @@ describe("MenuScreen", () => {
     const before = names();
     const matchesBefore = screen.getAllByText("Match").length;
     fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
-    expect(await screen.findByText("Ask AI is busy for today. Showing matches from the menu instead.")).toBeInTheDocument();
+    expect(await screen.findByText("Ask AI has reached its limit for today. Showing matches from the menu instead.")).toBeInTheDocument();
     expect(names()).toEqual(before);
     expect(screen.getAllByText("Match")).toHaveLength(matchesBefore);
     expect(screen.getByRole("status")).toHaveTextContent(/\d+ dish(es match| matches) · Spicy/);

@@ -118,6 +118,6 @@ describe("Dashboard", () => {
     localStorage.setItem(LANG_STORAGE_KEY, "bm");
     renderAdmin(<AdminHome />, { role: "Owner" });
     expect(await screen.findByRole("button", { name: "Hari ini" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 1, name: "Selamat petang, Asyraf" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Selamat malam, Asyraf" })).toBeInTheDocument();
   });
 });
