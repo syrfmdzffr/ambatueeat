@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { aiEnabledFromEnv, demoModeFromEnv, paymentProviderFromEnv } from "./src/lib/env";
+import { aiEnabledFromEnv, demoModeFromEnv, frameAncestorsFromEnv, paymentProviderFromEnv } from "./src/lib/env";
 
 // Decided once, at build time, and inlined everywhere (layout, client provider and API routes)
 // through isDemoMode(). Build with the same env you run with.
@@ -15,6 +15,8 @@ const baseUrl = process.env.PUBLIC_BASE_URL ?? "";
 // key itself is never inlined and stays on the server (src/assistant/claude-server.ts).
 const ai = !demo && aiEnabledFromEnv(process.env);
 
+const frameAncestors = frameAncestorsFromEnv(process.env);
+
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_AMBATUEEAT_DEMO: String(demo),
@@ -23,13 +25,14 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_AMBATUEEAT_AI: String(ai),
   },
   cacheComponents: true,
-  // /demo frames the diner, kitchen and admin pages from the same origin; no other site may frame
-  // any page (clickjacking the staff screens).
+  // /demo frames the diner, kitchen and admin pages from the same origin. In real mode no other
+  // site may frame any page (clickjacking the staff screens); a demo build may also be framed by
+  // the portfolio origins in frameAncestorsFromEnv.
   async headers() {
     return [
       {
         source: "/:path*",
-        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }],
+        headers: [{ key: "Content-Security-Policy", value: `frame-ancestors ${frameAncestors}` }],
       },
     ];
   },

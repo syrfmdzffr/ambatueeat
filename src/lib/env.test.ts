@@ -7,6 +7,8 @@ import {
   clientAiEnabled,
   clientBaseUrl,
   clientPaymentKind,
+  DEFAULT_DEMO_FRAME_ANCESTORS,
+  frameAncestorsFromEnv,
   isDemoMode,
   paymentProvider,
   paymentProviderFromEnv,
@@ -173,5 +175,35 @@ describe("AI fallback env", () => {
     expect(clientAiEnabled()).toBe(true);
     vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_AI", "false");
     expect(clientAiEnabled()).toBe(false);
+  });
+});
+
+describe("frameAncestorsFromEnv", () => {
+  const real = { DATABASE_URL: "file:./x.db" };
+  const demo = { NEXT_PUBLIC_DEMO_MODE: "true" };
+
+  it("allows only 'self' in real mode, whatever DEMO_FRAME_ANCESTORS says", () => {
+    expect(frameAncestorsFromEnv(real)).toBe("'self'");
+    expect(frameAncestorsFromEnv({ ...real, DEMO_FRAME_ANCESTORS: "https://evil.example" })).toBe("'self'");
+  });
+
+  it("allows the portfolio origins in demo mode by default", () => {
+    expect(frameAncestorsFromEnv(demo)).toBe(`'self' ${DEFAULT_DEMO_FRAME_ANCESTORS.join(" ")}`);
+    expect(frameAncestorsFromEnv({ ...demo, DEMO_FRAME_ANCESTORS: "  " })).toBe(
+      `'self' ${DEFAULT_DEMO_FRAME_ANCESTORS.join(" ")}`,
+    );
+  });
+
+  it("uses DEMO_FRAME_ANCESTORS when set, keeping only https origins", () => {
+    expect(
+      frameAncestorsFromEnv({
+        ...demo,
+        DEMO_FRAME_ANCESTORS: "https://A.example.com/, http://b.example.com https://c.example:8443 * 'unsafe-inline' https://a.example.com; script-src *",
+      }),
+    ).toBe("'self' https://a.example.com https://c.example:8443");
+  });
+
+  it("allows only 'self' when DEMO_FRAME_ANCESTORS is none", () => {
+    expect(frameAncestorsFromEnv({ ...demo, DEMO_FRAME_ANCESTORS: "none" })).toBe("'self'");
   });
 });

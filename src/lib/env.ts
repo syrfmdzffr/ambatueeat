@@ -103,3 +103,30 @@ export function aiDailyCapFromEnv(env: Record<string, string | undefined>): numb
 export function clientAiEnabled(): boolean {
   return process.env.NEXT_PUBLIC_AMBATUEEAT_AI === "true";
 }
+
+/** Sites allowed to frame a demo build when DEMO_FRAME_ANCESTORS is unset: the author's portfolio. */
+export const DEFAULT_DEMO_FRAME_ANCESTORS = [
+  "https://mmuizasyraf.vercel.app",
+  "https://mmuizasyraf.dev",
+  "https://www.mmuizasyraf.dev",
+];
+
+const HTTPS_ORIGIN = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?$/;
+
+/**
+ * The CSP frame-ancestors value. Real mode allows only 'self', so no other site can frame the
+ * staff screens. A demo build holds no real data, so it may also be framed by the origins in
+ * DEMO_FRAME_ANCESTORS (space- or comma-separated https origins; anything else is dropped), or by
+ * DEFAULT_DEMO_FRAME_ANCESTORS when that is unset. Set it to "none" to allow only 'self'.
+ */
+export function frameAncestorsFromEnv(env: Record<string, string | undefined>): string {
+  if (!demoModeFromEnv(env)) return "'self'";
+  const raw = env.DEMO_FRAME_ANCESTORS?.trim();
+  const origins =
+    raw === undefined || raw === ""
+      ? DEFAULT_DEMO_FRAME_ANCESTORS
+      : raw === "none"
+        ? []
+        : raw.split(/[\s,]+/).map((o) => o.toLowerCase().replace(/\/$/, "")).filter((o) => HTTPS_ORIGIN.test(o));
+  return ["'self'", ...new Set(origins)].join(" ");
+}
