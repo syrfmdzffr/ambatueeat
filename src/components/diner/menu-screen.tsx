@@ -8,7 +8,7 @@ import { buttonClass } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Price } from "@/components/ui/price";
 import { filterItems } from "@/domain/menu-filter";
-import { t, tf } from "@/i18n/dict";
+import { cartSummary, t, tf } from "@/i18n/dict";
 import { useLang } from "@/i18n/use-lang";
 import { useDiner } from "./diner-context";
 import { ItemCard } from "./item-card";
@@ -131,7 +131,7 @@ export function MenuScreen() {
               className: "w-full justify-between rounded-[14px] font-extrabold",
             })}
           >
-            <span>{tf("cartSummary", lang, { n: tableQty })}</span>
+            <span>{cartSummary(tableQty, lang)}</span>
             <Price sen={tableSubtotal} />
           </Link>
         </div>

@@ -119,6 +119,10 @@ describe("MenuScreen", () => {
     expect(screen.getByText("3 people sharing this table's cart: You, Zahid, Nabil")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /View cart/ })).not.toBeInTheDocument();
     await act(async () => {
+      await store.setCartLine(session.id, others[0].id, NASI_LEMAK, 1);
+    });
+    expect(await screen.findByRole("link", { name: /View cart · 1 item(?!s)/ })).toBeInTheDocument();
+    await act(async () => {
       await store.setCartLine(session.id, others[0].id, NASI_LEMAK, 2);
     });
     const bar = await screen.findByRole("link", { name: /View cart · 2 items/ });

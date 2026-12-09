@@ -56,6 +56,7 @@ export const en = {
   soldOut: "Sold out",
   noResults: "No dishes match \"{q}\"",
   cartSummary: "View cart · {n} items",
+  cartSummaryOne: "View cart · 1 item",
   cartEmpty: "The cart is empty. Add dishes from the menu.",
   categories: "Categories",
   addItem: "Add {item}",
@@ -180,6 +181,7 @@ export const bm: Record<DictKey, string> = {
   soldOut: "Habis dijual",
   noResults: "Tiada hidangan sepadan dengan \"{q}\"",
   cartSummary: "Lihat troli · {n} item",
+  cartSummaryOne: "Lihat troli · 1 item",
   cartEmpty: "Troli kosong. Tambah hidangan dari menu.",
   categories: "Kategori",
   addItem: "Tambah {item}",
@@ -224,7 +226,7 @@ export const bm: Record<DictKey, string> = {
   notPaid: "Belum bayar",
   payFor: "Bayar untuk {name}",
   payMyShareAmount: "Bayar bahagian saya · {amount}",
-  waitingForOthers: "Menunggu {n} lagi membayar",
+  waitingForOthers: "Menunggu {n} orang lagi membayar",
   sentToKitchen: "Sudah dibayar. Pesanan anda di dapur.",
   noBill: "Belum ada bil. Buat pesanan dari troli.",
   mockPayTitle: "Pembayaran simulasi",
@@ -263,6 +265,11 @@ export function tf(key: DictKey, lang: Lang, vars: Record<string, string | numbe
   return t(key, lang).replace(/\{(\w+)\}/g, (whole, name: string) =>
     Object.hasOwn(vars, name) ? String(vars[name]) : whole,
   );
+}
+
+/** "View cart · 1 item" / "View cart · 3 items" (BM nouns do not change for the plural). */
+export function cartSummary(n: number, lang: Lang): string {
+  return n === 1 ? t("cartSummaryOne", lang) : tf("cartSummary", lang, { n });
 }
 
 /** "Spicy 2/3" / "Pedas 2/3". */

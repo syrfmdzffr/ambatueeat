@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bm, en, spiceLabel, t, tf } from "./dict";
+import { bm, cartSummary, en, spiceLabel, t, tf } from "./dict";
 
 describe("dict", () => {
   it("translates a key to BM", () => {
@@ -33,5 +33,18 @@ describe("spiceLabel", () => {
   it("shows the level out of 3", () => {
     expect(spiceLabel(2, "en")).toBe("Spicy 2/3");
     expect(spiceLabel(3, "bm")).toBe("Pedas 3/3");
+  });
+});
+
+describe("cartSummary", () => {
+  it("is singular for one item in EN; BM has no plural", () => {
+    expect(cartSummary(1, "en")).toBe("View cart · 1 item");
+    expect(cartSummary(2, "en")).toBe("View cart · 2 items");
+    expect(cartSummary(1, "bm")).toBe("Lihat troli · 1 item");
+    expect(cartSummary(3, "bm")).toBe("Lihat troli · 3 item");
+  });
+
+  it("BM says how many more people are still to pay", () => {
+    expect(tf("waitingForOthers", "bm", { n: 2 })).toBe("Menunggu 2 orang lagi membayar");
   });
 });
