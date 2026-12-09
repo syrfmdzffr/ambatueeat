@@ -121,7 +121,8 @@ describe("POST /api/assistant", () => {
     for (let n = 0; n < 20; n++) {
       expect(await (await ask(UNPARSED, { ip: "1.2.3.4" })).json()).toMatchObject({ source: "ai" });
     }
-    expect(await (await ask(UNPARSED, { ip: "1.2.3.4, 10.0.0.1" })).json()).toEqual({
+    // A spoofed first X-Forwarded-For entry does not open a new bucket: the last hop is the key.
+    expect(await (await ask(UNPARSED, { ip: "10.0.0.1, 1.2.3.4" })).json()).toEqual({
       source: "rules",
       reason: "limited",
     });
@@ -176,6 +177,8 @@ describe("POST /api/assistant", () => {
     expect((await ask("x".repeat(121))).status).toBe(400);
     expect((await ask(42)).status).toBe(400);
     expect((await ask(UNPARSED, { raw: "{not json" })).status).toBe(400);
+    // An oversized body is refused before it is parsed, padding or not.
+    expect((await ask(UNPARSED, { raw: JSON.stringify({ query: UNPARSED, pad: "x".repeat(4000) }) })).status).toBe(400);
     expect(
       (
         await dispatchApi(

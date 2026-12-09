@@ -3,7 +3,7 @@
 // The schema is pushed and seeded once into a template file; each case gets its own copy.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTestDatabases } from "@/test/sqlite-db";
-import { PrismaStore, seedDatabase } from "./prisma-store";
+import { INSIGHTS_MEMO_MAX, PrismaStore, seedDatabase } from "./prisma-store";
 import { runStoreContract } from "./store.contract";
 import type { AppEvent } from "@/realtime/events";
 import { serverBus } from "@/realtime/server-bus";
@@ -54,6 +54,19 @@ describe("PrismaStore", () => {
     const after = await store.getInsights({ preset: "7d" });
     expect(spy).toHaveBeenCalledTimes(writes + 1);
     expect(after.kpis.orders).toBe(first.kpis.orders + 1);
+  });
+
+  it("the insights memo holds at most INSIGHTS_MEMO_MAX ranges", async () => {
+    const prisma = freshClient();
+    const store = new PrismaStore(prisma, { bus: { publish() {}, subscribe: () => () => {} } });
+    for (let d = 1; d <= INSIGHTS_MEMO_MAX + 5; d++) {
+      await store.getInsights({ from: `2026-01-${String(d).padStart(2, "0")}`, to: "2026-02-01" });
+    }
+    const memo = (store as unknown as { insightsMemo: Map<string, unknown> }).insightsMemo;
+    expect(memo.size).toBe(INSIGHTS_MEMO_MAX);
+    // The newest range is kept; the oldest went first.
+    expect(memo.has("c:2026-01-21:2026-02-01")).toBe(true);
+    expect(memo.has("c:2026-01-01:2026-02-01")).toBe(false);
   });
 
   it("seedDatabase replaces existing data and keeps the order sequence", async () => {

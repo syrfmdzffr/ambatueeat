@@ -344,6 +344,8 @@ const TOKEN_ATTEMPTS = 5;
 
 /** How long getInsights answers from memory (any order write in this process clears it sooner). */
 const INSIGHTS_MEMO_MS = 10_000;
+/** At most this many ranges are memoised: custom ranges are many, and each answer is a few KB. */
+export const INSIGHTS_MEMO_MAX = 16;
 /** How long getPairings reuses its 30-day pair rules (archived dishes are still left out at once). */
 const PAIRS_MEMO_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
@@ -878,6 +880,12 @@ export class PrismaStore implements DataStore, PaymentRefStore, StaffAuthStore, 
     const value = computeInsights(orders, items, range, now)!;
     // A write that landed while we read leaves the result unmemoised.
     if (epoch === this.writeEpoch) {
+      // Drop expired entries, then the oldest while full, so the memo never grows without bound.
+      for (const [k, v] of this.insightsMemo) if (v.expires <= now.getTime()) this.insightsMemo.delete(k);
+      this.insightsMemo.delete(key);
+      while (this.insightsMemo.size >= INSIGHTS_MEMO_MAX) {
+        this.insightsMemo.delete(this.insightsMemo.keys().next().value!);
+      }
       this.insightsMemo.set(key, { epoch, expires: now.getTime() + INSIGHTS_MEMO_MS, value });
     }
     return structuredClone(value);

@@ -25,6 +25,10 @@ describe("report CSV", () => {
     expect(csvCell("@a")).toBe(`"'@a"`);
     expect(csvCell("\tx")).toBe(`"'\tx"`);
     expect(csvCell("\rx")).toBe(`"'\rx"`);
+    expect(csvCell("\n=1+1")).toBe(`"'\n=1+1"`);
+    expect(csvCell("  =1+1")).toBe(`"'  =1+1"`);
+    expect(csvCell("\uFF1DSUM(A1)")).toBe(`"'\uFF1DSUM(A1)"`);
+    expect(csvCell("Teh - kurang manis")).toBe("Teh - kurang manis");
     expect(csvCell("Nasi, Lemak")).toBe('"Nasi, Lemak"');
     expect(csvCell('Say "hi"')).toBe('"Say ""hi"""');
     expect(csvCell("two\nlines")).toBe('"two\nlines"');

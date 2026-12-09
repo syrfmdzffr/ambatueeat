@@ -1,13 +1,16 @@
 // CSV for the Owner's reports, built in the browser from an Insights object (no extra route).
 // RFC 4180 quoting, CRLF rows, and a UTF-8 BOM so Excel reads BM text correctly. Dish names are
-// typed by staff, so a text cell that a spreadsheet would run as a formula (= + - @ tab CR) is
+// typed by staff, so a text cell that a spreadsheet would run as a formula (= + - @, tab, CR, LF,
+// after leading spaces too, or full-width) is
 // prefixed with ' and quoted.
 import { t, type Lang } from "@/i18n/dict";
 import type { Insights } from "./insights";
 import type { Item } from "./types";
 
 const BOM = "﻿";
-const FORMULA_START = /^[=+\-@\t\r]/;
+// A formula trigger at the start, also after leading spaces or line breaks (some spreadsheets trim
+// them before deciding) and in its full-width form (＝ ＋ － ＠), which some locales also run.
+const FORMULA_START = /^[\s\u3000]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/;
 const NEEDS_QUOTES = /[",\r\n]/;
 
 /** One CSV cell. Numbers are written as they are; text is defused and quoted when it needs to be. */

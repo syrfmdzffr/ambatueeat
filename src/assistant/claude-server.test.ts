@@ -40,7 +40,7 @@ describe("createClaudeCaller", () => {
     const [params] = sdk.parse.mock.calls[0];
     expect(params).toMatchObject({
       model: AI_MODEL,
-      max_tokens: 1024,
+      max_tokens: 2048,
       system: aiSystemPrompt(menu),
       messages: [{ role: "user", content: "<query>something cold</query>" }],
       output_config: { effort: "low", format: { type: "json_schema" } },

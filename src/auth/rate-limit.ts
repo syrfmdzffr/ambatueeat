@@ -1,6 +1,9 @@
 // Server-only: an in-memory, per-process limit on failed staff logins.
-// Limits (documented): X-Forwarded-For can be spoofed to dodge the IP rule, but not the per-ID one;
+// Limits (documented): the IP comes from clientIp (x-real-ip, else the last X-Forwarded-For hop). Behind
+// a proxy that sets neither, a client could still dodge the IP rule, but not the per-ID one;
 // several serverless instances each keep their own counts. Acceptable for a single restaurant.
+
+import { clientIp } from "@/lib/client-ip";
 
 export interface LoginLimiter {
   /** Seconds until every key is under its limit again; 0 when none is over. */
@@ -113,8 +116,7 @@ export function normalizeStaffId(employeeId: string): string {
   return employeeId.trim().toLowerCase();
 }
 
-/** [`id:<normalised id>`, `ip:<first X-Forwarded-For entry, or "unknown">`]. */
+/** [`id:<normalised id>`, `ip:<clientIp: x-real-ip, else the last X-Forwarded-For hop, or "unknown">`]. */
 export function loginKeys(employeeId: string, request: Request): string[] {
-  const ip = (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
-  return [`id:${normalizeStaffId(employeeId)}`, `ip:${ip}`];
+  return [`id:${normalizeStaffId(employeeId)}`, `ip:${clientIp(request)}`];
 }

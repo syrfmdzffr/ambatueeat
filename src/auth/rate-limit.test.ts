@@ -71,13 +71,18 @@ describe("login rate limit", () => {
     expect(l.retryAfterSec(["ip:9.9.9.9"])).toBe(0);
   });
 
-  it("loginKeys normalises the id and takes the first forwarded IP", () => {
+  it("loginKeys normalises the id and takes x-real-ip, else the last forwarded hop", () => {
     const req = (headers: Record<string, string>) => new Request("http://localhost/api/auth/login", { headers });
+    // The first X-Forwarded-For entry is client-supplied: rotating it must not open a new bucket.
     expect(loginKeys(" Emp-Aina ", req({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }))).toEqual([
       "id:emp-aina",
-      "ip:1.2.3.4",
+      "ip:10.0.0.1",
+    ]);
+    expect(loginKeys("emp-aina", req({ "x-real-ip": "203.0.113.5", "x-forwarded-for": "1.2.3.4" }))).toEqual([
+      "id:emp-aina",
+      "ip:203.0.113.5",
     ]);
     expect(loginKeys("emp-aina", req({}))).toEqual(["id:emp-aina", "ip:unknown"]);
-    expect(loginKeys("emp-aina", req({ "x-forwarded-for": " , 10.0.0.1" }))).toEqual(["id:emp-aina", "ip:unknown"]);
+    expect(loginKeys("emp-aina", req({ "x-forwarded-for": " , " }))).toEqual(["id:emp-aina", "ip:unknown"]);
   });
 });

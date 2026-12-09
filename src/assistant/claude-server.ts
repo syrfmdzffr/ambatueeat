@@ -46,7 +46,8 @@ export function createClaudeCaller(apiKey: string): ClaudeCaller {
     async pickItems(query, menu) {
       const message = await client.messages.parse({
         model: AI_MODEL,
-        max_tokens: 1024,
+        // Room for low-effort adaptive thinking plus at most 25 ids, so a normal answer never stops at max_tokens.
+        max_tokens: 2048,
         system: aiSystemPrompt(menu),
         messages: [{ role: "user", content: `<query>${escapeQuery(query)}</query>` }],
         output_config: { effort: "low", format: zodOutputFormat(AiAnswerSchema) },
