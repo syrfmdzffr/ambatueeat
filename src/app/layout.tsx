@@ -19,8 +19,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${jakarta.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-bg font-sans text-ink">
-        {/* The mode is read from server env here (it is fixed at build time for prerendered pages)
-            and handed to the client provider, which never reads DATABASE_URL itself. */}
+        {/* isDemoMode() reads the flag next.config.ts fixes at build time, the same one the
+            API routes use, and hands it to the client provider. */}
         <StoreProvider demo={isDemoMode()}>{children}</StoreProvider>
       </body>
     </html>

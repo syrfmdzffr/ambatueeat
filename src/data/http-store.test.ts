@@ -70,6 +70,7 @@ const dbs = createTestDatabases("ambatueeat-http-");
 
 beforeAll(() => dbs.setup(), 60_000);
 beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", undefined);
   vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
   vi.stubEnv("DATABASE_URL", "file:./unused-by-tests.db");
   vi.stubEnv("PAYMENT_PROVIDER", undefined);

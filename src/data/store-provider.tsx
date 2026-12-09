@@ -1,6 +1,6 @@
 "use client";
 // Gives the UI its DataStore and EventBus. The server layout decides the mode
-// (isDemoMode reads server-only env) and passes it in as `demo`:
+// (isDemoMode, fixed at build time by next.config.ts) and passes it in as `demo`:
 //   demo  -> BrowserStore (memory + localStorage) + BroadcastChannel bus shared by tabs
 //   real  -> HttpStore (/api routes) + SSE bus on /api/events
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";

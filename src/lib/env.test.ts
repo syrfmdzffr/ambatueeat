@@ -1,9 +1,24 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isDemoMode, paymentProvider } from "./env";
 
 describe("isDemoMode", () => {
+  beforeEach(() => {
+    // Set by next.config.ts at build time; unset here, so the fallback below is what runs.
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", undefined);
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it("follows the build-time NEXT_PUBLIC_AMBATUEEAT_DEMO flag when it is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", "false");
+    vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
+    vi.stubEnv("DATABASE_URL", undefined);
+    expect(isDemoMode()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", "true");
+    vi.stubEnv("DATABASE_URL", "file:./dev.db");
+    expect(isDemoMode()).toBe(true);
   });
 
   it("is true with no env set", () => {

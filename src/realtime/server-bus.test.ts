@@ -8,6 +8,7 @@ import { serverBus } from "./server-bus";
 
 beforeEach(() => {
   // /api/events exists only in real mode.
+  vi.stubEnv("NEXT_PUBLIC_AMBATUEEAT_DEMO", undefined);
   vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", undefined);
   vi.stubEnv("DATABASE_URL", "file:./unused-by-tests.db");
 });
