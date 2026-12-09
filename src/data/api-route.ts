@@ -27,6 +27,7 @@ export function errorResponse(code: StoreErrorCode | "INTERNAL"): Response {
 /**
  * Runs one API call against the server store and answers with its result as JSON.
  * `run` may return undefined for writes with no result; that answers `{ ok: true }`.
+ * A Response returned by `run` is sent as it is (for routes that answer non-JSON, like callbacks).
  */
 export async function handleApi(run: (store: ServerStore) => Promise<unknown>): Promise<Response> {
   await connection();
@@ -35,6 +36,7 @@ export async function handleApi(run: (store: ServerStore) => Promise<unknown>): 
   try {
     const store = await getServerStore();
     const result = await run(store);
+    if (result instanceof Response) return result;
     return Response.json(result === undefined ? { ok: true } : result, {
       headers: { "Cache-Control": "no-store" },
     });
